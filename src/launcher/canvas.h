@@ -21,7 +21,7 @@ void CANVAS_End(SDL_Renderer *renderer);
 void CANVAS_Fill(float x, float y, float width, float height, SDL_Color color);
 void CANVAS_Box(float x, float y, float width, float height, float radius, SDL_Color color);
 void CANVAS_Line(float x, float y, float endX, float endY, float thickness, SDL_Color color);
-void CANVAS_DrawDisc(float x, float y);
+void CANVAS_DrawIcon(float x, float y, float size);
 float CANVAS_GetTextWidth(const char *text, CanvasFont font, float size);
 void CANVAS_Write(const char *text, float x, float y, CanvasFont font, float size, SDL_Color color);
 

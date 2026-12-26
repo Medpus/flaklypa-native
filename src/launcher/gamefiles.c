@@ -9,7 +9,7 @@
 
 /* Every official update replaced this file. */
 #define UPDATED_PATH "Language3/no/mathlab.bin"
-#define UPDATED_HASH "06caeab71fa281f9be89f841d15e5ac9e5c0ab14a04ffa7c3528f40ce6ab9659"
+#define UPDATED_HASH "caf1cdd6d17bb1af736e76457e25653ce3813a7ba2ddbda410a6caca9e292d18"
 
 static const char *const firstDisc[] = {"Data/", "Data1/", "Data2/", "Language/"};
 static const char tunes[] = "Data/fence/tunes/";

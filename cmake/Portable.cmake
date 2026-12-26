@@ -12,3 +12,9 @@ if(freetype_SOURCE_DIR)
     install(FILES ${freetype_SOURCE_DIR}/docs/FTL.TXT
         DESTINATION licenses COMPONENT Portable RENAME FreeType.txt EXCLUDE_FROM_ALL)
 endif()
+install(FILES ${libarchive_SOURCE_DIR}/COPYING
+    DESTINATION licenses COMPONENT Portable RENAME libarchive.txt EXCLUDE_FROM_ALL)
+install(FILES ${zlib_SOURCE_DIR}/LICENSE
+    DESTINATION licenses COMPONENT Portable RENAME zlib.txt EXCLUDE_FROM_ALL)
+install(FILES ${xz_SOURCE_DIR}/COPYING.0BSD
+    DESTINATION licenses COMPONENT Portable RENAME liblzma.txt EXCLUDE_FROM_ALL)

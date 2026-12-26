@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(flaklypa VERSION 1.1.0 LANGUAGES C)
+project(flaklypa VERSION 1.2.0 LANGUAGES C)
 
 if(MSVC)
     message(FATAL_ERROR "Visual Studio's compiler cannot build this. Use Clang or GCC, for example from MSYS2.")
@@ -21,12 +21,18 @@ foreach(font Regular Bold)
     list(APPEND fonts ${output})
 endforeach()
 
+set(icon ${CMAKE_BINARY_DIR}/icon.c)
+add_custom_command(OUTPUT ${icon}
+    COMMAND ${CMAKE_COMMAND} -D INPUT=${CMAKE_SOURCE_DIR}/assets/icon.png -D OUTPUT=${icon} -D NAME=ICON_png
+        -P ${CMAKE_SOURCE_DIR}/cmake/EmbedFile.cmake
+    DEPENDS assets/icon.png cmake/EmbedFile.cmake)
+
 file(GLOB_RECURSE sources CONFIGURE_DEPENDS src/*.c src/*.h)
-add_executable(flaklypa WIN32 MACOSX_BUNDLE ${sources} ${fonts})
+add_executable(flaklypa WIN32 MACOSX_BUNDLE ${sources} ${fonts} ${icon})
 set_target_properties(flaklypa PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
 target_include_directories(flaklypa PRIVATE src)
 target_include_directories(flaklypa SYSTEM PRIVATE third_party)
-target_link_libraries(flaklypa PRIVATE SDL3::SDL3 Freetype::Freetype)
+target_link_libraries(flaklypa PRIVATE SDL3::SDL3 Freetype::Freetype archive_static)
 if(NOT WIN32)
     target_link_libraries(flaklypa PRIVATE m)
 endif()
@@ -46,6 +52,7 @@ if(WIN32)
     enable_language(RC)
     configure_file(cmake/flaklypa.rc.in ${CMAKE_BINARY_DIR}/flaklypa.rc @ONLY)
     target_sources(flaklypa PRIVATE ${CMAKE_BINARY_DIR}/flaklypa.rc)
+    set_property(SOURCE ${CMAKE_BINARY_DIR}/flaklypa.rc PROPERTY OBJECT_DEPENDS ${CMAKE_SOURCE_DIR}/assets/icon.ico)
     target_link_options(flaklypa PRIVATE -static)
 elseif(APPLE)
     set(icon ${CMAKE_SOURCE_DIR}/assets/icon.icns)

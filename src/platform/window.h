@@ -6,6 +6,7 @@
 int WINDOW_Open(void);
 void WINDOW_Close(void);
 SDL_Window *WINDOW_Get(void);
+SDL_Surface *WINDOW_GetIcon(void);
 SDL_Renderer *WINDOW_GetRenderer(void);
 void WINDOW_ToggleFullscreen(void);
 int WINDOW_IsFullscreen(void);

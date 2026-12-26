@@ -4,6 +4,7 @@
 #include FT_FREETYPE_H
 
 #include "platform/fontdata.h"
+#include "platform/window.h"
 
 #define ASCENT 1.07f
 
@@ -136,43 +137,16 @@ void CANVAS_Line(float x, float y, float endX, float endY, float thickness, SDL_
     }
 }
 
-/* The reflection changes colour with the angle around the disc. */
-void CANVAS_DrawDisc(float x, float y)
+void CANVAS_DrawIcon(float x, float y, float size)
 {
-    static const SDL_Color shades[] = {{135, 153, 174, 255}, {214, 226, 238, 255}, {244, 248, 249, 255},
-        {148, 181, 201, 255}, {137, 202, 191, 255}, {166, 186, 222, 255}, {242, 229, 240, 255}, {251, 239, 199, 255},
-        {200, 214, 222, 255}, {157, 174, 190, 255}, {198, 215, 219, 255}, {255, 255, 255, 255}, {186, 201, 216, 255}};
-    static const SDL_Color rim = {130, 147, 163, 255};
-    static const SDL_Color light = {237, 242, 246, 255};
-    static const SDL_Color white = {255, 255, 255, 255};
-    float cx = left + x * scale - 0.5f, cy = top + y * scale - 0.5f;
-    const int count = SDL_arraysize(shades);
-    float radius = 19 * scale;
-    int i, j;
+    SDL_Surface *icon = WINDOW_GetIcon();
+    SDL_Rect rect;
 
-    CANVAS_Box(x - 21, y - 21, 42, 42, 21, rim);
-    CANVAS_Box(x - 20, y - 20, 40, 40, 20, light);
-    for (j = (int)(cy - radius); j <= cy + radius; j++) {
-        for (i = (int)(cx - radius); i <= cx + radius; i++) {
-            float dx = i - cx, dy = j - cy;
-            float angle = SDL_atan2f(dy, dx) * count / (2 * SDL_PI_F);
-            int index = (int)SDL_floorf(angle);
-            const SDL_Color *a = &shades[(index + count) % count];
-            const SDL_Color *b = &shades[(index + count + 1) % count];
-            SDL_Color color;
-
-            angle -= index;
-            color.r = (Uint8)(a->r + (b->r - a->r) * angle);
-            color.g = (Uint8)(a->g + (b->g - a->g) * angle);
-            color.b = (Uint8)(a->b + (b->b - a->b) * angle);
-            color.a = 255;
-            canvas_Edge(i, j, radius + 0.5f - SDL_sqrtf(dx * dx + dy * dy), color);
-        }
-    }
-    CANVAS_Box(x - 8, y - 8, 16, 16, 8, rim);
-    CANVAS_Box(x - 7, y - 7, 14, 14, 7, light);
-    CANVAS_Box(x - 4, y - 4, 8, 8, 4, rim);
-    CANVAS_Box(x - 3, y - 3, 6, 6, 3, white);
+    rect.x = (int)SDL_roundf(left + x * scale);
+    rect.y = (int)SDL_roundf(top + y * scale);
+    rect.w = rect.h = (int)SDL_roundf(size * scale);
+    if (icon)
+        SDL_BlitSurfaceScaled(icon, NULL, surface, &rect, SDL_SCALEMODE_LINEAR);
 }
 
 static float canvas_Measure(const char *text, size_t length, CanvasFont font, float size)

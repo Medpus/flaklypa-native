@@ -14,7 +14,11 @@
 #define TITLE_SIZE 256
 #define MESSAGE_SIZE 4096
 
+extern const unsigned char ICON_png[];
+extern const unsigned int ICON_pngSize;
+
 static SDL_Window *window;
+static SDL_Surface *icon;
 static SDL_Renderer *renderer;
 static SDL_Texture *picture;
 static int pictureWidth;
@@ -40,6 +44,11 @@ int WINDOW_Open(void)
             SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer))
         return 0;
     SDL_SetRenderVSync(renderer, 1);
+    icon = SDL_LoadPNG_IO(SDL_IOFromConstMem(ICON_png, ICON_pngSize), true);
+#ifdef SDL_PLATFORM_LINUX
+    if (icon)
+        SDL_SetWindowIcon(window, icon);
+#endif
     return WINDOW_SetPictureSize(PICTURE_WIDTH, PICTURE_HEIGHT);
 }
 
@@ -48,6 +57,8 @@ void WINDOW_Close(void)
     SDL_DestroyTexture(picture);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
+    SDL_DestroySurface(icon);
+    icon = NULL;
     picture = NULL;
     renderer = NULL;
     window = NULL;
@@ -56,6 +67,11 @@ void WINDOW_Close(void)
 SDL_Window *WINDOW_Get(void)
 {
     return window;
+}
+
+SDL_Surface *WINDOW_GetIcon(void)
+{
+    return icon;
 }
 
 SDL_Renderer *WINDOW_GetRenderer(void)

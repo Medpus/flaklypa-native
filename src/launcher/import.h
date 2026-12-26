@@ -1,6 +1,6 @@
 #pragma once
 
-#include "launcher/gamefiles.h"
+#include "launcher/sources.h"
 
 #define IMPORT_NAME_SIZE 256
 
@@ -11,9 +11,11 @@ typedef struct Import Import;
 
 typedef enum {
     IMPORT_CHECKING,
+    IMPORT_UNPACKING,
     IMPORT_COPYING,
     IMPORT_DONE,
     IMPORT_CANCELLED,
+    IMPORT_NO_SPACE,
     IMPORT_NOT_SAVED
 } ImportState;
 
@@ -28,9 +30,7 @@ typedef struct {
     const GameFile *unreadable;
     const GameFile *wrong;
 
-    /* An archive, and an image that is not a CD, among what the user chose */
-    char archive[IMPORT_NAME_SIZE];
-    char brokenImage[IMPORT_NAME_SIZE];
+    char problem[SOURCES_PROBLEM_SIZE];
 
     /* What the system said when a file could not be saved */
     char error[IMPORT_NAME_SIZE];

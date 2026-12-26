@@ -85,7 +85,7 @@ static Uint32 selectionEvent;
 
 static void startscreen_AddPath(Selection *selection, const char *path)
 {
-    char *copy = selection->count < MAX_PATHS ? SDL_strdup(path) : NULL;
+    char *copy = path && *path && selection->count < MAX_PATHS ? SDL_strdup(path) : NULL;
 
     if (copy)
         selection->paths[selection->count++] = copy;
@@ -164,23 +164,17 @@ static void startscreen_ReadDrives(Screen *screen)
         startscreen_Complain(screen, "Fant ingen CD. Sett inn en plate eller velg en mappe.");
 }
 
-static const char *startscreen_Warning(const ImportStatus *status)
+static const char *startscreen_Warning(const Screen *screen)
 {
-    if (IMPORT_IsReady(status) || status->state == IMPORT_CANCELLED)
+    const ImportStatus *status = &screen->status;
+
+    if (status->state == IMPORT_CANCELLED)
         return NULL;
     if (status->state == IMPORT_NOT_SAVED)
         return "Kunne ikke lagre. Sjekk ledig plass og skrivetilgang.";
-    if (status->unreadable)
-        return "Kunne ikke lese alle filene. Prøv en annen kopi.";
-    if (status->wrong)
-        return "En fil er skadet eller fra en annen utgave.";
-    if (status->hasFoundFiles)
-        return NULL;
-    if (*status->archive)
-        return "Pakk ut arkivet og velg mappen.";
-    if (*status->brokenImage)
-        return "Kunne ikke lese CD-filen. Prøv en annen kopi.";
-    return "Fant ingen spillfiler. Velg en annen fil eller mappe.";
+    if (CANVAS_GetTextWidth(screen->message, CANVAS_REGULAR, 14) > INNER_WIDTH * 1.7f)
+        return "Kunne ikke lese spillfilene. Velg «Detaljer» for mer informasjon.";
+    return screen->message;
 }
 
 static void startscreen_CountFiles(Screen *screen)
@@ -196,8 +190,6 @@ static void startscreen_FollowImport(Screen *screen)
     int i;
 
     IMPORT_GetStatus(screen->import, &screen->status);
-    for (i = 0; i < DISCS; i++)
-        screen->installed[i] = screen->status.verified[i];
     if (screen->status.state < IMPORT_DONE)
         return;
     IMPORT_Close(screen->import);
@@ -217,7 +209,7 @@ static void startscreen_FollowImport(Screen *screen)
     } else {
         startscreen_CountFiles(screen);
     }
-    screen->warning = IMPORT_HasFailed(&screen->status) ? startscreen_Warning(&screen->status) : NULL;
+    screen->warning = IMPORT_HasFailed(&screen->status) ? startscreen_Warning(screen) : NULL;
     if (screen->isReady && screen->startsWhenChecked)
         screen->isDone = 1;
     screen->startsWhenChecked = 0;
@@ -226,19 +218,24 @@ static void startscreen_FollowImport(Screen *screen)
 static void startscreen_Act(Screen *screen, Action action)
 {
     static const SDL_DialogFileFilter filters[] = {
-        {"Diskavbildninger", "iso;bin;cue;img;ccd;mdf;mds;nrg"},
+        {"CD-filer og arkiver", "iso;bin;cue;img;ccd;mdf;mds;nrg;zip;7z"},
         {"Alle filer", "*"},
     };
+    const char *downloads = NULL;
 
+    if (action == ACTION_FILES || action == ACTION_DIRECTORY)
+        downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
+    if (downloads && !SDL_GetPathInfo(downloads, NULL))
+        downloads = NULL;
     switch (action) {
     case ACTION_FILES:
         screen->isChoosing = 1;
-        SDL_ShowOpenFileDialog(startscreen_FinishDialog, NULL, screen->window, filters, SDL_arraysize(filters), NULL,
-            true);
+        SDL_ShowOpenFileDialog(startscreen_FinishDialog, NULL, screen->window, filters, SDL_arraysize(filters),
+            downloads, true);
         break;
     case ACTION_DIRECTORY:
         screen->isChoosing = 1;
-        SDL_ShowOpenFolderDialog(startscreen_FinishDialog, NULL, screen->window, NULL, true);
+        SDL_ShowOpenFolderDialog(startscreen_FinishDialog, NULL, screen->window, downloads, true);
         break;
     case ACTION_DRIVES:
         startscreen_ReadDrives(screen);
@@ -299,11 +296,11 @@ static void startscreen_PlaceButtons(Screen *screen)
     } else if (screen->canRetry) {
         startscreen_AddButton(screen, ACTION_CHECK, "Kontroller på nytt", 350, BUTTON_TOP, 170, BUTTON_HEIGHT);
     } else {
-        startscreen_AddButton(screen, ACTION_FILES, "Velg filer…", 389, BUTTON_TOP, 131, BUTTON_HEIGHT);
-        startscreen_AddButton(screen, ACTION_DIRECTORY, "Velg mappe", 260, BUTTON_TOP, 119, BUTTON_HEIGHT);
+        startscreen_AddButton(screen, ACTION_DIRECTORY, "Velg mappe…", 389, BUTTON_TOP, 131, BUTTON_HEIGHT);
+        startscreen_AddButton(screen, ACTION_FILES, "Velg filer…", 260, BUTTON_TOP, 119, BUTTON_HEIGHT);
         startscreen_AddButton(screen, ACTION_DRIVES, "Les fra CD", 140, BUTTON_TOP, 110, BUTTON_HEIGHT);
     }
-    if (screen->warning && *screen->message)
+    if (screen->warning && screen->warning != screen->message && *screen->message)
         startscreen_AddButton(screen, ACTION_DETAILS, "Detaljer", 432, 190, 88, 32);
     startscreen_AddButton(screen, ACTION_HELP, "?", 24, BUTTON_TOP, 36, BUTTON_HEIGHT);
 }
@@ -317,7 +314,7 @@ static void startscreen_DrawButton(const Screen *screen, const Button *button)
 {
     const SDL_FRect *r = &button->rect;
     int help = button->action == ACTION_HELP;
-    int primary = button->action == ACTION_FILES || button->action == ACTION_PLAY || button->action == ACTION_CHECK;
+    int primary = button->action == ACTION_DIRECTORY || button->action == ACTION_PLAY || button->action == ACTION_CHECK;
     int focused = screen->focused == button->action && !screen->isChoosing;
     int hover = screen->hovered == button->action && !screen->isChoosing;
     int pressed = screen->pressed == button->action && hover;
@@ -348,7 +345,7 @@ static void startscreen_DrawButton(const Screen *screen, const Button *button)
 
 static void startscreen_DrawHeader(void)
 {
-    CANVAS_DrawDisc(52, 53);
+    CANVAS_DrawIcon(30, 30, 46);
     CANVAS_Write(TITLE, 91, 28, CANVAS_BOLD, 21, ink);
     CANVAS_Write("Gullutgave fra 2002", 91, 57, CANVAS_REGULAR, 14, muted);
     CANVAS_Fill(MARGIN, 99, INNER_WIDTH, 1, divider);
@@ -376,7 +373,7 @@ static void startscreen_DrawDiscs(const Screen *screen)
                 startscreen_Circle(x, 206, 4, blue);
                 SDL_snprintf(text, sizeof(text), "%d av %d", count, screen->total[i]);
             } else {
-                SDL_strlcpy(text, screen->import ? "Venter" : "Mangler", sizeof(text));
+                SDL_strlcpy(text, "Mangler", sizeof(text));
             }
         }
         CANVAS_Write(i ? "CD 2" : "CD 1", x + 17, 196, CANVAS_BOLD, 14, ink);
@@ -388,34 +385,35 @@ static void startscreen_DrawHelp(void)
 {
     CANVAS_Write("Hvor finner jeg spillfilene?", MARGIN, 23, CANVAS_BOLD, 20, ink);
     CANVAS_Write("Bruk begge CD-ene fra den norske gullutgaven fra 2002.", MARGIN, 56, CANVAS_REGULAR, 14, muted);
-    CANVAS_Write("Du trenger 1,1 GB ledig plass.", MARGIN, 77, CANVAS_REGULAR, 14, muted);
-    CANVAS_Write("Velg filer", MARGIN, 119, CANVAS_BOLD, 14, ink);
-    CANVAS_WriteLines("Velg ISO, BIN/CUE, IMG/CCD, MDF/MDS eller NRG. Pakk ut ZIP- og 7z-filer først.", 146, 119,
+    CANVAS_Write("Spillet trenger 1,1 GB. Arkiver krever ekstra plass under import.", MARGIN, 77, CANVAS_REGULAR, 14,
+        muted);
+    CANVAS_Write("Velg mappe", MARGIN, 111, CANVAS_BOLD, 14, ink);
+    CANVAS_WriteLines("Velg hele mappa «flaklypagullutgave» eller mappa der spillet er installert.", 146, 111,
         CANVAS_WIDTH - 146 - MARGIN, CANVAS_REGULAR, 14, muted);
-    CANVAS_Write("Velg mappe", MARGIN, 169, CANVAS_BOLD, 14, ink);
-    CANVAS_Write("Velg et installert spill eller en kopi av CD-ene.", 146, 169, CANVAS_REGULAR, 14, muted);
+    CANVAS_Write("Velg filer", MARGIN, 160, CANVAS_BOLD, 14, ink);
+    CANVAS_WriteLines("Velg ISO, BIN/CUE, IMG/CCD, MDF/MDS eller NRG. ZIP og 7z kan åpnes direkte.", 146, 160,
+        CANVAS_WIDTH - 146 - MARGIN, CANVAS_REGULAR, 14, muted);
     CANVAS_Write("Les fra CD", MARGIN, 206, CANVAS_BOLD, 14, ink);
     CANVAS_Write("Sett inn og les én plate om gangen.", 146, 206, CANVAS_REGULAR, 14, muted);
 }
 
 static void startscreen_DrawProgress(const Screen *screen)
 {
-    float progress = SDL_clamp(screen->status.progress, 0.0f, 1.0f);
-    const char *title = screen->status.state == IMPORT_CHECKING ? "Kontrollerer spillfiler" : "Kopierer spillfiler";
+    float progress = screen->status.progress;
     char text[32];
 
-    CANVAS_Write(title, MARGIN, 121, CANVAS_BOLD, 17, ink);
+    CANVAS_Write("Gjør spillet klart", MARGIN, 143, CANVAS_BOLD, 17, ink);
     SDL_snprintf(text, sizeof(text), "%d %%", (int)(progress * 100));
-    CANVAS_Write(text, CANVAS_WIDTH - MARGIN - CANVAS_GetTextWidth(text, CANVAS_BOLD, 14), 124, CANVAS_BOLD, 14, ink);
-    CANVAS_Box(MARGIN, 157, INNER_WIDTH, 8, 4, divider);
+    CANVAS_Write(text, CANVAS_WIDTH - MARGIN - CANVAS_GetTextWidth(text, CANVAS_BOLD, 14), 146, CANVAS_BOLD, 14, ink);
+    CANVAS_Box(MARGIN, 181, INNER_WIDTH, 8, 4, divider);
     if (progress > 0)
-        CANVAS_Box(MARGIN, 157, INNER_WIDTH * progress, 8, 4, blue);
+        CANVAS_Box(MARGIN, 181, INNER_WIDTH * progress, 8, 4, blue);
 }
 
 static void startscreen_DrawStatus(const Screen *screen)
 {
-    const char *title = "Velg filer fra begge CD-ene.";
-    const char *hint = "Du kan også dra filene inn i vinduet.";
+    const char *title = "Velg mappa med begge CD-ene.";
+    const char *hint = "Du kan også dra mappa eller CD-filene inn i vinduet.";
     Action action = screen->hovered ? screen->hovered : screen->focused;
 
     if (screen->isReady) {
@@ -433,9 +431,9 @@ static void startscreen_DrawStatus(const Screen *screen)
     else if (screen->warning)
         hint = screen->warning;
     else if (action == ACTION_FILES)
-        hint = "Velg ISO- eller BIN/CUE-filer. Du kan velge begge platene samtidig.";
+        hint = "Velg CD-filer, ZIP eller 7z. Du kan velge begge platene samtidig.";
     else if (action == ACTION_DIRECTORY)
-        hint = "Velg mappen med spillet eller en kopi av CD-ene.";
+        hint = "Du kan bruke «flaklypagullutgave» eller et installert spill.";
     else if (action == ACTION_DRIVES)
         hint = "Sett inn én plate om gangen.";
     else if (action == ACTION_HELP)
@@ -463,10 +461,11 @@ static void startscreen_Draw(Screen *screen)
             startscreen_DrawProgress(screen);
         else if (screen->isDragging) {
             CANVAS_Box(MARGIN, 114, INNER_WIDTH, 64, 6, lightBlue);
-            CANVAS_Write("Slipp filene her", MARGIN + 16, 134, CANVAS_BOLD, 17, blue);
+            CANVAS_Write("Slipp mappa eller filene her", MARGIN + 16, 134, CANVAS_BOLD, 17, blue);
         } else
             startscreen_DrawStatus(screen);
-        startscreen_DrawDiscs(screen);
+        if (!screen->import)
+            startscreen_DrawDiscs(screen);
     }
     for (i = 0; i < screen->buttonCount; i++)
         startscreen_DrawButton(screen, &screen->buttons[i]);

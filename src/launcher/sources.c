@@ -1,6 +1,5 @@
 #include "launcher/sources.h"
 
-#include "launcher/disc.h"
 #include "platform/files.h"
 
 #define MAX_DEPTH 3
@@ -18,8 +17,10 @@ struct Sources {
     Source list[MAX_SOURCES];
     int count;
     SDL_AtomicInt *isCancelled;
-    char archive[NAME_SIZE];
-    char brokenImage[NAME_SIZE];
+    char *archives[MAX_SOURCES];
+    int archiveCount;
+    int hasTorrent;
+    char problem[SOURCES_PROBLEM_SIZE];
 };
 
 typedef struct {
@@ -30,7 +31,8 @@ typedef struct {
 
 static const char *const gameDirectories[] = {"data", "data1", "data2", "data3", "lang", "lang1", "lang2", "lang3",
     "language", "language1", "language2", "language3"};
-static const char *const archiveExtensions[] = {".zip", ".7z", ".rar", ".tar", ".gz", ".xz", ".bz2", ".zst"};
+static const char *const archiveExtensions[] = {".rar", ".tar", ".gz", ".xz", ".bz2", ".zst"};
+static const char *const partialExtensions[] = {".part", ".!qb", ".!ut", ".!bt", ".crdownload", ".download"};
 
 static void sources_VisitDirectory(Sources *sources, const char *path, int depth);
 
@@ -77,13 +79,13 @@ static int sources_IsGameDirectory(const char *name)
     return 0;
 }
 
-static int sources_IsArchive(const char *name)
+static int sources_HasExtension(const char *name, const char *const *extensions, size_t count)
 {
     const char *extension = SDL_strrchr(name, '.');
     int i;
 
-    for (i = 0; extension && i < (int)SDL_arraysize(archiveExtensions); i++) {
-        if (!SDL_strcasecmp(extension, archiveExtensions[i]))
+    for (i = 0; extension && i < (int)count; i++) {
+        if (!SDL_strcasecmp(extension, extensions[i]))
             return 1;
     }
     return 0;
@@ -143,6 +145,61 @@ static void sources_AddSource(Sources *sources, const char *directory, Disc *dis
         sources_Close(&source);
 }
 
+static void sources_AddImage(Sources *sources, const char *path, const char *name)
+{
+    char missing[NAME_SIZE];
+    Disc *disc = DISC_Open(path, missing, sizeof(missing));
+
+    if (!disc && !*sources->problem) {
+        if (*missing)
+            SDL_snprintf(sources->problem, sizeof(sources->problem), "Fant ikke %s. Legg den i samme mappe som %s.",
+                missing, name);
+        else
+            SDL_snprintf(sources->problem, sizeof(sources->problem), "%s kan ikke leses som en CD. Prøv en annen kopi.",
+                name);
+    }
+    sources_AddSource(sources, NULL, disc);
+}
+
+static void sources_AddArchive(Sources *sources, const char *path)
+{
+    int i;
+
+    for (i = 0; i < sources->archiveCount; i++) {
+        if (!SDL_strcmp(sources->archives[i], path))
+            return;
+    }
+    if (i < MAX_SOURCES) {
+        sources->archives[i] = SDL_strdup(path);
+        if (sources->archives[i])
+            sources->archiveCount++;
+    }
+}
+
+static int sources_CanUnpack(const char *name)
+{
+    const char *extension = SDL_strrchr(name, '.');
+
+    return extension && (!SDL_strcasecmp(extension, ".zip") || !SDL_strcasecmp(extension, ".7z"));
+}
+
+static void sources_CheckDownload(Sources *sources, const char *name)
+{
+    const char *extension = SDL_strrchr(name, '.');
+    char file[NAME_SIZE];
+
+    if (!extension)
+        return;
+    if (!SDL_strcasecmp(extension, ".torrent"))
+        sources->hasTorrent = 1;
+    if (!sources_HasExtension(name, partialExtensions, SDL_arraysize(partialExtensions)))
+        return;
+    SDL_snprintf(file, sizeof(file), "%.*s", (int)(extension - name), name);
+    if (DISC_IsImageName(file) || sources_CanUnpack(file))
+        SDL_snprintf(sources->problem, sizeof(sources->problem),
+            "Nedlastingen av %s er ikke ferdig. Vent til den er fullført og velg mappa på nytt.", file);
+}
+
 static SDL_EnumerationResult SDLCALL sources_VisitEntry(void *data, const char *directory, const char *name)
 {
     Visit *visit = data;
@@ -160,10 +217,11 @@ static SDL_EnumerationResult SDLCALL sources_VisitEntry(void *data, const char *
         else if (visit->depth < MAX_DEPTH)
             sources_VisitDirectory(visit->sources, path, visit->depth + 1);
     } else if (DISC_IsImageName(name)) {
-        Disc *disc = DISC_Open(path);
-
-        if (disc)
-            sources_AddSource(visit->sources, NULL, disc);
+        sources_AddImage(visit->sources, path, name);
+    } else if (sources_CanUnpack(name)) {
+        sources_AddArchive(visit->sources, path);
+    } else {
+        sources_CheckDownload(visit->sources, name);
     }
     return SDL_ENUM_CONTINUE;
 }
@@ -191,27 +249,26 @@ static void sources_AddDirectory(Sources *sources, char path[PATH_SIZE])
 static void sources_AddFile(Sources *sources, char path[PATH_SIZE])
 {
     const char *name = sources_GetName(path);
-    Disc *disc = DISC_IsImageName(name) ? DISC_Open(path) : NULL;
+    int i;
 
-    if (disc) {
-        sources_AddSource(sources, NULL, disc);
-    } else if (sources_IsArchive(name)) {
-        SDL_strlcpy(sources->archive, name, sizeof(sources->archive));
-    } else {
-        int i;
-
-        for (i = 0; i < GAMEFILES_count; i++) {
-            if (!SDL_strcasecmp(name, sources_GetName(GAMEFILES_list[i].path))) {
+    for (i = 0; i < GAMEFILES_count; i++) {
+        if (!SDL_strcasecmp(name, sources_GetName(GAMEFILES_list[i].path))) {
+            sources_GoUp(path);
+            if (sources_IsGameDirectory(sources_GetName(path)))
                 sources_GoUp(path);
-                if (sources_IsGameDirectory(sources_GetName(path)))
-                    sources_GoUp(path);
-                sources_AddSource(sources, path, NULL);
-                return;
-            }
+            sources_AddSource(sources, path, NULL);
+            return;
         }
-        if (DISC_IsImageName(name))
-            SDL_strlcpy(sources->brokenImage, name, sizeof(sources->brokenImage));
     }
+    if (DISC_IsImageName(name))
+        sources_AddImage(sources, path, name);
+    else if (sources_CanUnpack(name))
+        sources_AddArchive(sources, path);
+    else if (sources_HasExtension(name, archiveExtensions, SDL_arraysize(archiveExtensions)))
+        SDL_snprintf(sources->problem, sizeof(sources->problem),
+            "Pakk ut %s og velg mappa. ZIP og 7z kan åpnes direkte.", name);
+    else
+        sources_CheckDownload(sources, name);
 }
 
 Sources *SOURCES_Create(SDL_AtomicInt *isCancelled)
@@ -229,6 +286,8 @@ void SOURCES_Destroy(Sources *sources)
 
     for (i = 0; i < sources->count; i++)
         sources_Close(&sources->list[i]);
+    for (i = 0; i < sources->archiveCount; i++)
+        SDL_free(sources->archives[i]);
     SDL_free(sources);
 }
 
@@ -257,12 +316,21 @@ SDL_IOStream *SOURCES_Open(const Sources *sources, int source, const GameFile *f
     return sources_OpenFile(&sources->list[source], file);
 }
 
-const char *SOURCES_GetArchive(const Sources *sources)
+SDL_IOStream *SOURCES_OpenOnDisc(Disc *disc, const GameFile *file)
 {
-    return sources->archive;
+    Source source = {NULL, disc};
+
+    return sources_OpenFile(&source, file);
 }
 
-const char *SOURCES_GetBrokenImage(const Sources *sources)
+const char *SOURCES_GetArchive(const Sources *sources, int index)
 {
-    return sources->brokenImage;
+    return index < sources->archiveCount ? sources->archives[index] : NULL;
+}
+
+const char *SOURCES_GetProblem(const Sources *sources)
+{
+    if (sources->hasTorrent && !sources->count && !sources->archiveCount && !*sources->problem)
+        return "Dette er en .torrent-fil. Bruk «Velg mappe» når nedlastingen er ferdig.";
+    return sources->problem;
 }

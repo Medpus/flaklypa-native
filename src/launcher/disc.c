@@ -1,8 +1,14 @@
 #include "launcher/disc.h"
 
+#include "platform/files.h"
+
 #define SECTOR_SIZE 2048
 #define FIRST_DESCRIPTOR 16
 #define PRIMARY_DESCRIPTOR 1
+#define SUPPLEMENTARY_DESCRIPTOR 2
+#define END_DESCRIPTOR 255
+#define MAX_DESCRIPTORS 16
+#define ESCAPE_SEQUENCES 88
 #define PREGAP 150
 #define ROOT_RECORD 156
 #define DIRECTORY_FLAG 2
@@ -36,6 +42,7 @@ struct Disc {
     SectorLayout layout;
     Sint64 start;
     Entry root;
+    Entry joliet;
 };
 
 typedef struct {
@@ -45,7 +52,7 @@ typedef struct {
 } DiscFile;
 
 static const SectorLayout layouts[] = {{2048, 0}, {2352, 16}, {2352, 24}, {2448, 16}, {2448, 24}, {2336, 8}};
-static const char *const imageExtensions[] = {".iso", ".bin", ".img", ".mdf", ".nrg", ".cue", ".ccd", ".mds"};
+static const char *const imageExtensions[] = {".iso", ".bin", ".img", ".mdf", ".nrg"};
 
 /* The files that describe an image, and the extension of the image itself */
 static const char *const sheets[][2] = {{".cue", ".bin"}, {".ccd", ".img"}, {".mds", ".mdf"}};
@@ -58,7 +65,7 @@ static int disc_HasExtension(const char *path, const char *extension)
     return length > size && !SDL_strcasecmp(path + length - size, extension);
 }
 
-int DISC_IsImageName(const char *path)
+int DISC_IsDataName(const char *path)
 {
     int i;
 
@@ -69,49 +76,78 @@ int DISC_IsImageName(const char *path)
     return 0;
 }
 
-/* A CUE file names its image: FILE "name.bin" BINARY */
-static SDL_IOStream *disc_OpenFromSheet(const char *path)
+int DISC_IsImageName(const char *path)
 {
-    char text[SHEET_SIZE];
-    char *image = NULL;
-    char *name, *end;
-    const char *slash = SDL_max(SDL_strrchr(path, '/'), SDL_strrchr(path, '\\'));
-    SDL_IOStream *sheet = SDL_IOFromFile(path, "rb");
-    SDL_IOStream *stream = NULL;
-
-    if (!sheet)
-        return NULL;
-    text[SDL_ReadIO(sheet, text, sizeof(text) - 1)] = '\0';
-    SDL_CloseIO(sheet);
-    name = SDL_strstr(text, "FILE \"");
-    end = name ? SDL_strchr(name + 6, '"') : NULL;
-    if (end) {
-        *end = '\0';
-        SDL_asprintf(&image, "%.*s%s", slash ? (int)(slash - path + 1) : 0, path, name + 6);
-        if (image)
-            stream = SDL_IOFromFile(image, "rb");
-        SDL_free(image);
-    }
-    return stream;
-}
-
-static SDL_IOStream *disc_OpenImage(const char *path)
-{
-    SDL_IOStream *stream = NULL;
     int i;
 
     for (i = 0; i < (int)SDL_arraysize(sheets); i++) {
-        if (disc_HasExtension(path, sheets[i][0])) {
-            char *image = SDL_strdup(path);
+        if (disc_HasExtension(path, sheets[i][0]))
+            return 1;
+    }
+    return DISC_IsDataName(path);
+}
 
-            stream = disc_OpenFromSheet(path);
-            if (!stream && image) {
-                SDL_memcpy(image + SDL_strlen(image) - 4, sheets[i][1], 4);
-                stream = SDL_IOFromFile(image, "rb");
-            }
-            SDL_free(image);
-            return stream;
-        }
+/* A CUE file can point to an image with a different name. */
+static char *disc_ReadCue(const char *path, char text[SHEET_SIZE])
+{
+    SDL_IOStream *sheet = SDL_IOFromFile(path, "rb");
+    char *name, *end;
+
+    if (!sheet)
+        return NULL;
+    text[SDL_ReadIO(sheet, text, SHEET_SIZE - 1)] = '\0';
+    SDL_CloseIO(sheet);
+    name = SDL_strcasestr(text, "FILE");
+    if (!name || !SDL_isspace(name[4]))
+        return NULL;
+    name += 4;
+    while (SDL_isspace(*name))
+        name++;
+    if (*name == '"') {
+        name++;
+        end = SDL_strchr(name, '"');
+    } else {
+        end = name + strcspn(name, " \t\r\n");
+    }
+    if (!end || end == name)
+        return NULL;
+    *end = '\0';
+    return name;
+}
+
+static SDL_IOStream *disc_OpenCompanion(const char *path, const char *extension, char *missing, size_t size)
+{
+    char text[SHEET_SIZE];
+    char directory[SHEET_SIZE];
+    char image[SHEET_SIZE];
+    char fallback[SHEET_SIZE];
+    const char *name = path + SDL_strlen(path);
+    const char *given = disc_HasExtension(path, ".cue") ? disc_ReadCue(path, text) : NULL;
+    SDL_IOStream *stream = NULL;
+
+    while (name > path && name[-1] != '/' && name[-1] != '\\')
+        name--;
+    if (name == path)
+        SDL_strlcpy(directory, ".", sizeof(directory));
+    else
+        SDL_snprintf(directory, sizeof(directory), "%.*s", (int)(name - path), path);
+    SDL_snprintf(fallback, sizeof(fallback), "%.*s%s", (int)SDL_strlen(name) - 4, name, extension);
+    if (given && FILES_Find(directory, given, image, sizeof(image)))
+        stream = SDL_IOFromFile(image, "rb");
+    if (!stream && FILES_Find(directory, fallback, image, sizeof(image)))
+        stream = SDL_IOFromFile(image, "rb");
+    if (!stream)
+        SDL_strlcpy(missing, given ? given : fallback, size);
+    return stream;
+}
+
+static SDL_IOStream *disc_OpenImage(const char *path, char *missing, size_t size)
+{
+    int i;
+
+    for (i = 0; i < (int)SDL_arraysize(sheets); i++) {
+        if (disc_HasExtension(path, sheets[i][0]))
+            return disc_OpenCompanion(path, sheets[i][1], missing, size);
     }
     return SDL_IOFromFile(path, "rb");
 }
@@ -155,6 +191,25 @@ static Entry disc_GetEntry(const uint8_t *record)
     return entry;
 }
 
+/* Some pressings use short ISO names and keep the full names in a second, Joliet directory tree. */
+static void disc_FindJoliet(Disc *disc)
+{
+    uint8_t descriptor[SECTOR_SIZE];
+    const uint8_t *escape = descriptor + ESCAPE_SEQUENCES;
+    int i;
+
+    for (i = 1; i < MAX_DESCRIPTORS; i++) {
+        if (disc_Read(disc, FIRST_DESCRIPTOR + i, 0, descriptor, sizeof(descriptor)) != sizeof(descriptor)
+            || SDL_memcmp(descriptor + 1, "CD001", 5) || descriptor[0] == END_DESCRIPTOR)
+            return;
+        if (descriptor[0] == SUPPLEMENTARY_DESCRIPTOR && escape[0] == '%' && escape[1] == '/'
+            && (escape[2] == '@' || escape[2] == 'C' || escape[2] == 'E')) {
+            disc->joliet = disc_GetEntry(descriptor + ROOT_RECORD);
+            return;
+        }
+    }
+}
+
 static int disc_FindLayout(Disc *disc)
 {
     uint8_t descriptor[SECTOR_SIZE];
@@ -167,6 +222,7 @@ static int disc_FindLayout(Disc *disc)
             if (disc_Read(disc, FIRST_DESCRIPTOR, 0, descriptor, sizeof(descriptor)) == sizeof(descriptor)
                 && descriptor[0] == PRIMARY_DESCRIPTOR && !SDL_memcmp(descriptor + 1, "CD001", 5)) {
                 disc->root = disc_GetEntry(descriptor + ROOT_RECORD);
+                disc_FindJoliet(disc);
                 return 1;
             }
         }
@@ -174,14 +230,25 @@ static int disc_FindLayout(Disc *disc)
     return 0;
 }
 
-Disc *DISC_Open(const char *path)
+Disc *DISC_Open(const char *path, char *missing, size_t size)
 {
-    Disc *disc = SDL_calloc(1, sizeof(*disc));
+    *missing = '\0';
+    return DISC_OpenStream(disc_OpenImage(path, missing, size));
+}
 
-    if (!disc)
+Disc *DISC_OpenStream(SDL_IOStream *image)
+{
+    Disc *disc;
+
+    if (!image)
         return NULL;
-    disc->image = disc_OpenImage(path);
-    if (!disc->image || !disc_FindLayout(disc)) {
+    disc = SDL_calloc(1, sizeof(*disc));
+    if (!disc) {
+        SDL_CloseIO(image);
+        return NULL;
+    }
+    disc->image = image;
+    if (!disc_FindLayout(disc)) {
         DISC_Close(disc);
         return NULL;
     }
@@ -190,22 +257,29 @@ Disc *DISC_Open(const char *path)
 
 void DISC_Close(Disc *disc)
 {
-    if (disc->image)
-        SDL_CloseIO(disc->image);
+    SDL_CloseIO(disc->image);
     SDL_free(disc);
 }
 
-/* Names on a CD end with a version, as in YARD.BIN;1. */
-static int disc_IsName(const uint8_t *record, const char *name, size_t length)
+/* The game only needs ASCII names. Joliet stores each letter as two bytes, high byte first. */
+static int disc_IsName(const uint8_t *record, const char *name, size_t length, int joliet)
 {
+    const uint8_t *text = record + RECORD_NAME;
     size_t size = record[RECORD_NAME_LENGTH];
+    size_t step = joliet ? 2 : 1;
+    size_t i;
 
-    if (size < length || (size > length && record[RECORD_NAME + length] != ';'))
+    if (size % step || size / step < length)
         return 0;
-    return !SDL_strncasecmp((const char *)record + RECORD_NAME, name, length);
+    for (i = 0; i < length; i++, text += step) {
+        if ((joliet && *text) || SDL_tolower(text[step - 1]) != SDL_tolower(name[i]))
+            return 0;
+    }
+    return size / step == length || ((!joliet || !*text) && text[step - 1] == ';');
 }
 
-static int disc_FindEntry(const uint8_t *directory, uint32_t size, const char *name, size_t length, Entry *result)
+static int disc_FindEntry(const uint8_t *directory, uint32_t size, const char *name, size_t length, int joliet,
+    Entry *result)
 {
     uint32_t offset = 0;
 
@@ -218,7 +292,7 @@ static int disc_FindEntry(const uint8_t *directory, uint32_t size, const char *n
         }
         if (record[RECORD_LENGTH] < RECORD_NAME + record[RECORD_NAME_LENGTH] || offset + record[RECORD_LENGTH] > size)
             return 0;
-        if (disc_IsName(record, name, length)) {
+        if (disc_IsName(record, name, length, joliet)) {
             *result = disc_GetEntry(record);
             return 1;
         }
@@ -227,7 +301,7 @@ static int disc_FindEntry(const uint8_t *directory, uint32_t size, const char *n
     return 0;
 }
 
-static int disc_Enter(Disc *disc, Entry *entry, const char *name, size_t length)
+static int disc_Enter(Disc *disc, Entry *entry, const char *name, size_t length, int joliet)
 {
     uint8_t *directory;
     int found;
@@ -238,7 +312,7 @@ static int disc_Enter(Disc *disc, Entry *entry, const char *name, size_t length)
     if (!directory)
         return 0;
     found = disc_Read(disc, entry->sector, 0, directory, entry->size) == entry->size
-        && disc_FindEntry(directory, entry->size, name, length, entry);
+        && disc_FindEntry(directory, entry->size, name, length, joliet, entry);
     SDL_free(directory);
     return found;
 }
@@ -280,22 +354,28 @@ static bool SDLCALL disc_CloseFile(void *data)
     return true;
 }
 
+static int disc_FindFile(Disc *disc, const char *name, int joliet, Entry *entry)
+{
+    *entry = joliet ? disc->joliet : disc->root;
+    while (*name) {
+        const char *end = SDL_strchr(name, '/');
+        size_t length = end ? (size_t)(end - name) : SDL_strlen(name);
+
+        if (!disc_Enter(disc, entry, name, length, joliet))
+            return 0;
+        name += length + (name[length] != '\0');
+    }
+    return !entry->isDirectory;
+}
+
 SDL_IOStream *DISC_OpenFile(Disc *disc, const char *name)
 {
     SDL_IOStreamInterface functions;
     SDL_IOStream *stream;
     DiscFile *file;
-    Entry entry = disc->root;
+    Entry entry;
 
-    while (*name) {
-        const char *end = SDL_strchr(name, '/');
-        size_t length = end ? (size_t)(end - name) : SDL_strlen(name);
-
-        if (!disc_Enter(disc, &entry, name, length))
-            return NULL;
-        name += length + (name[length] != '\0');
-    }
-    if (entry.isDirectory)
+    if (!(disc->joliet.isDirectory && disc_FindFile(disc, name, 1, &entry)) && !disc_FindFile(disc, name, 0, &entry))
         return NULL;
     file = SDL_malloc(sizeof(*file));
     if (!file)

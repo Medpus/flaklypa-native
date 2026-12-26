@@ -2,6 +2,7 @@
 
 - [SDL 3](https://libsdl.org/) håndterer vindu, lyd og inndata. Lisensen følger med i `licenses/SDL3.txt` når biblioteket er bygd inn.
 - [FreeType](https://freetype.org/) tegner tekst. Lisensen følger med i `licenses/FreeType.txt` når biblioteket er bygd inn.
+- [libarchive](https://www.libarchive.org/) leser ZIP og 7z med [zlib](https://zlib.net/) og [liblzma](https://tukaani.org/xz/). Lisensene følger med i mappa `licenses`.
 - Noto Sans følger [SIL Open Font License](../assets/OFL.txt). Skriften er bygd inn i programmet.
 - `stb_image_write` lager JPEG-bilder. Lisensen står også nederst i `third_party/stb_image_write.h`.
 

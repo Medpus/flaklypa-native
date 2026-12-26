@@ -1,12 +1,23 @@
 #include "launcher/import.h"
 
-#include <SDL3/SDL.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/statvfs.h>
+#endif
 
+#include "launcher/packed.h"
 #include "launcher/sha256.h"
-#include "launcher/sources.h"
 
 #define PATH_SIZE 4096
 #define CHUNK_SIZE 0x40000
+#define PACKAGE_HEADER 12
+#define ENTRY_NAME 260
+#define ENTRY_HEADER (ENTRY_NAME + sizeof(uint32_t))
+#define MEGABYTE 1000000
+#define DEFAULT_BLOCK_SIZE 4096
+#define MAX_IMAGES 8
+#define MAX_UNPACK_SIZE (UINT64_C(3) << 30)
 
 /* Another source can make up for the results before COPY_DONE. */
 typedef enum {
@@ -26,8 +37,8 @@ struct Import {
     Sources *sources;
     CopyResult *installed;
     uint8_t *chunk;
-    uint64_t size;
-    uint64_t done;
+    double progress;
+    double progressPerByte;
     SDL_Thread *thread;
     SDL_Mutex *lock;
     SDL_AtomicInt isCancelled;
@@ -82,11 +93,12 @@ int IMPORT_IsNeeded(const char *directory, const char *record)
     return !isEqual;
 }
 
-static void import_SetDone(Import *import, uint64_t done)
+/* Retrying a damaged file must not move the bar backwards or finish it early. */
+static void import_Advance(Import *import, size_t bytes)
 {
+    import->progress += bytes * import->progressPerByte;
     SDL_LockMutex(import->lock);
-    import->done = done;
-    import->status.progress = import->size ? (float)import->done / import->size : 0;
+    import->status.progress = SDL_clamp((float)import->progress, import->status.progress, 0.99f);
     SDL_UnlockMutex(import->lock);
 }
 
@@ -94,6 +106,8 @@ static void import_SetState(Import *import, ImportState state)
 {
     SDL_LockMutex(import->lock);
     import->status.state = state;
+    if (IMPORT_IsReady(&import->status))
+        import->status.progress = 1.0f;
     SDL_UnlockMutex(import->lock);
 }
 
@@ -110,14 +124,8 @@ static int import_Write(SDL_IOStream *out, const uint8_t *data, size_t size)
     return 1;
 }
 
-/* Reads a file and compares it with its checksum, and copies it on the way unless there is nowhere to put it. */
-static CopyResult import_Transfer(Import *import, SDL_IOStream *in, SDL_IOStream *out, const GameFile *file)
+static CopyResult import_Stream(Import *import, SDL_IOStream *in, SDL_IOStream *out, size_t left, Sha256 *sha)
 {
-    uint8_t hash[SHA256_SIZE];
-    size_t left = file->size;
-    Sha256 sha;
-
-    SHA256_Start(&sha);
     while (left) {
         size_t size = SDL_min(left, CHUNK_SIZE);
 
@@ -127,12 +135,82 @@ static CopyResult import_Transfer(Import *import, SDL_IOStream *in, SDL_IOStream
             return COPY_UNREADABLE;
         if (out && !import_Write(out, import->chunk, size))
             return COPY_NOT_SAVED;
-        SHA256_Add(&sha, import->chunk, size);
-        import_SetDone(import, import->done + size);
+        if (sha)
+            SHA256_Add(sha, import->chunk, size);
+        import_Advance(import, size);
         left -= size;
     }
-    SHA256_Finish(&sha, hash);
-    return GAMEFILES_IsRight(file, hash) ? COPY_DONE : COPY_WRONG;
+    return COPY_DONE;
+}
+
+/* The CD versions differ in the unused bytes after each name in a DATA package. The game reads
+   only up to the first zero. Keep the original bytes on disk and clear the padding only for hashing. */
+static CopyResult import_Package(Import *import, SDL_IOStream *in, SDL_IOStream *out, size_t left, Sha256 *sha)
+{
+    uint32_t count;
+    CopyResult result;
+
+    if (left < PACKAGE_HEADER)
+        return COPY_WRONG;
+    result = import_Stream(import, in, out, PACKAGE_HEADER, sha);
+    if (result != COPY_DONE)
+        return result;
+    if (SDL_memcmp(import->chunk, "DATA", 4))
+        return COPY_WRONG;
+    SDL_memcpy(&count, import->chunk + 8, sizeof(count));
+    count = SDL_Swap32LE(count);
+    left -= PACKAGE_HEADER;
+    if (count > left / ENTRY_HEADER)
+        return COPY_WRONG;
+    while (count) {
+        uint32_t size;
+        size_t length;
+
+        if (left < ENTRY_HEADER)
+            return COPY_WRONG;
+        result = import_Stream(import, in, out, ENTRY_HEADER, NULL);
+        if (result != COPY_DONE)
+            return result;
+        left -= ENTRY_HEADER;
+        length = SDL_strnlen((const char *)import->chunk, ENTRY_NAME);
+        if (length == ENTRY_NAME)
+            return COPY_WRONG;
+        SDL_memset(import->chunk + length, 0, ENTRY_NAME - length);
+        SHA256_Add(sha, import->chunk, ENTRY_HEADER);
+        SDL_memcpy(&size, import->chunk + ENTRY_NAME, sizeof(size));
+        size = SDL_Swap32LE(size);
+        if (size > left)
+            return COPY_WRONG;
+        result = import_Stream(import, in, out, size, sha);
+        if (result != COPY_DONE)
+            return result;
+        left -= size;
+        count--;
+    }
+    return left ? COPY_WRONG : COPY_DONE;
+}
+
+/* Read and verify a game file, optionally copying it on the way. */
+static CopyResult import_Transfer(Import *import, SDL_IOStream *in, SDL_IOStream *out, const GameFile *file)
+{
+    uint8_t hash[SHA256_SIZE];
+    Sha256 sha;
+    CopyResult result;
+    double before = import->progress;
+
+    SHA256_Start(&sha);
+    if (SDL_strstr(file->path, ".bin"))
+        result = import_Package(import, in, out, file->size, &sha);
+    else
+        result = import_Stream(import, in, out, file->size, &sha);
+    if (result == COPY_DONE) {
+        SHA256_Finish(&sha, hash);
+        if (!GAMEFILES_IsRight(file, hash))
+            result = COPY_WRONG;
+    }
+    if (result != COPY_DONE)
+        import->progress = before;
+    return result;
 }
 
 static CopyResult import_FailToSave(Import *import)
@@ -141,6 +219,62 @@ static CopyResult import_FailToSave(Import *import)
     SDL_strlcpy(import->status.error, SDL_GetError(), sizeof(import->status.error));
     SDL_UnlockMutex(import->lock);
     return COPY_NOT_SAVED;
+}
+
+static uint64_t import_FreeSpace(const char *directory, uint64_t *block)
+{
+#ifdef _WIN32
+    wchar_t *wide = (wchar_t *)SDL_iconv_string("UTF-16LE", "UTF-8", directory, SDL_strlen(directory) + 1);
+    ULARGE_INTEGER bytes;
+    int found = wide && GetDiskFreeSpaceExW(wide, &bytes, NULL, NULL);
+
+    if (found) {
+        wchar_t volume[PATH_SIZE];
+        DWORD sectors, bytesPerSector, freeClusters, clusters;
+
+        if (GetVolumePathNameW(wide, volume, SDL_arraysize(volume))
+            && GetDiskFreeSpaceW(volume, &sectors, &bytesPerSector, &freeClusters, &clusters))
+            *block = (uint64_t)sectors * bytesPerSector;
+    }
+    SDL_free(wide);
+    if (found)
+        return bytes.QuadPart;
+#else
+    struct statvfs info;
+
+    if (!statvfs(directory, &info)) {
+        *block = info.f_frsize ? info.f_frsize : info.f_bsize;
+        return (uint64_t)info.f_bavail * *block;
+    }
+#endif
+    /* Some filesystems cannot report available space. Still check every write. */
+    return UINT64_MAX;
+}
+
+static int import_HasSpace(Import *import, uint64_t needed, int files)
+{
+    uint64_t block = DEFAULT_BLOCK_SIZE;
+    uint64_t available;
+
+    if (!needed)
+        return 1;
+    if (!SDL_CreateDirectory(import->directory)) {
+        import_FailToSave(import);
+        import_SetState(import, IMPORT_NOT_SAVED);
+        return 0;
+    }
+    available = import_FreeSpace(import->directory, &block);
+    /* Each file occupies whole blocks. Allow for the last block, directories and the record. */
+    needed += (files + 2) * 2 * block;
+    if (available >= needed)
+        return 1;
+    SDL_LockMutex(import->lock);
+    SDL_snprintf(import->status.problem, sizeof(import->status.problem),
+        "For lite plass. Du trenger %u MB og har %u MB ledig.", (unsigned int)((needed + MEGABYTE - 1) / MEGABYTE),
+        (unsigned int)(available / MEGABYTE));
+    import->status.state = IMPORT_NO_SPACE;
+    SDL_UnlockMutex(import->lock);
+    return 0;
 }
 
 /* The file gets its right name when all of it is in place, so an interrupted copy is never taken for a whole one. */
@@ -175,7 +309,6 @@ static CopyResult import_Copy(Import *import, SDL_IOStream *in, const GameFile *
 /* Tries every source until one has the file in good condition. */
 static CopyResult import_Fetch(Import *import, const GameFile *file)
 {
-    uint64_t done = import->done;
     CopyResult best = COPY_NOT_FOUND;
     int i;
 
@@ -188,8 +321,6 @@ static CopyResult import_Fetch(Import *import, const GameFile *file)
         if (SDL_GetIOSize(stream) == file->size)
             result = import_Copy(import, stream, file);
         SDL_CloseIO(stream);
-        if (result != COPY_DONE)
-            import_SetDone(import, done);
         best = SDL_max(best, result);
     }
     return best;
@@ -231,13 +362,13 @@ static void import_WriteRecord(Import *import)
 /* Keep the old file until a replacement has passed the check. */
 static int import_Check(Import *import)
 {
+    uint64_t total = 0;
     int i;
 
-    import->size = 0;
-    for (i = 0; i < GAMEFILES_count; i++) {
-        if (GAMEFILES_IsInstalled(import->directory, &GAMEFILES_list[i]))
-            import->size += GAMEFILES_list[i].size;
-    }
+    /* Each game file counts once, whether verified in place or copied from a CD. */
+    for (i = 0; i < GAMEFILES_count; i++)
+        total += GAMEFILES_list[i].size;
+    import->progressPerByte = 1.0 / total;
     for (i = 0; i < GAMEFILES_count; i++) {
         const GameFile *file = &GAMEFILES_list[i];
         char path[PATH_SIZE];
@@ -269,8 +400,7 @@ static void import_FindSources(Import *import)
         SOURCES_Add(import->sources, import->paths[i]);
     SDL_LockMutex(import->lock);
     import->status.hasFoundFiles = SOURCES_GetCount(import->sources) > 0;
-    SDL_strlcpy(import->status.archive, SOURCES_GetArchive(import->sources), IMPORT_NAME_SIZE);
-    SDL_strlcpy(import->status.brokenImage, SOURCES_GetBrokenImage(import->sources), IMPORT_NAME_SIZE);
+    SDL_strlcpy(import->status.problem, SOURCES_GetProblem(import->sources), sizeof(import->status.problem));
     SDL_UnlockMutex(import->lock);
 }
 
@@ -287,27 +417,238 @@ static int import_IsAvailable(const Import *import, const GameFile *file)
     return 1;
 }
 
-static int import_CopyMissing(Import *import)
+typedef struct {
+    Import *import;
+    uint64_t images;
+    uint64_t loose;
+    uint64_t largest;
+    char temporary[PATH_SIZE];
+    int imageCount;
+    int tooLarge;
+    int hasFiles;
+    char problem[SOURCES_PROBLEM_SIZE];
+} Unpack;
+
+static int import_CountEntry(void *data, const PackedEntry *entry)
 {
+    Unpack *unpack = data;
+
+    if (entry->file) {
+        unpack->hasFiles = 1;
+        if (unpack->import->installed[entry->file - GAMEFILES_list] != COPY_DONE)
+            unpack->loose += entry->file->size;
+    } else {
+        unpack->largest = SDL_max(unpack->largest, entry->size);
+        unpack->images += entry->size;
+        unpack->imageCount++;
+    }
+    if (unpack->images + unpack->loose > MAX_UNPACK_SIZE || unpack->imageCount > MAX_IMAGES) {
+        unpack->tooLarge = 1;
+        SDL_strlcpy(unpack->problem, "For mange filer. Velg bare de to CD-ene.", sizeof(unpack->problem));
+        return 0;
+    }
+    return 1;
+}
+
+/* Install files as each CD arrives. The next CD can then use the same temporary space. */
+static int import_InstallEntry(Unpack *unpack, const GameFile *file, SDL_IOStream *stream, uint64_t size)
+{
+    Import *import = unpack->import;
+    int i = (int)(file - GAMEFILES_list);
+    CopyResult result;
+
+    unpack->hasFiles = 1;
+    if (import->installed[i] == COPY_DONE)
+        return 1;
+    result = size == file->size ? import_Copy(import, stream, file) : COPY_WRONG;
+    import->installed[i] = SDL_max(import->installed[i], result);
+    return result < COPY_DONE || import_AddResult(import, file, result);
+}
+
+static int import_ReadImage(Unpack *unpack, Disc *disc)
+{
+    Import *import = unpack->import;
     int i;
 
-    import->size = 0;
+    import_SetState(import, IMPORT_COPYING);
     for (i = 0; i < GAMEFILES_count; i++) {
         const GameFile *file = &GAMEFILES_list[i];
+        SDL_IOStream *stream;
+        int ok;
 
-        if (import->installed[i] != COPY_DONE && import_IsAvailable(import, file))
-            import->size += file->size;
-    }
-    import_SetDone(import, 0);
-    for (i = 0; i < GAMEFILES_count; i++) {
-        const GameFile *file = &GAMEFILES_list[i];
-        CopyResult result;
-
-        if (import->installed[i] == COPY_DONE)
-            continue;
-        result = import_Fetch(import, file);
-        if (!import_AddResult(import, file, SDL_max(result, import->installed[i])))
+        if (SDL_GetAtomicInt(&import->isCancelled))
             return 0;
+        if (unpack->hasFiles && import->installed[i] == COPY_DONE)
+            continue;
+        stream = SOURCES_OpenOnDisc(disc, file);
+        if (!stream)
+            continue;
+        ok = import_InstallEntry(unpack, file, stream, SDL_GetIOSize(stream));
+        SDL_CloseIO(stream);
+        if (!ok)
+            return 0;
+    }
+    import_SetState(import, IMPORT_UNPACKING);
+    return 1;
+}
+
+static int import_UnpackEntry(void *data, const PackedEntry *entry)
+{
+    Unpack *unpack = data;
+    Import *import = unpack->import;
+    SDL_IOStream *image;
+    Disc *disc;
+    CopyResult result;
+    int ok = 0;
+
+    if (entry->file)
+        return import_InstallEntry(unpack, entry->file, entry->stream, entry->size);
+    if (entry->size > unpack->largest || entry->size > unpack->images)
+        return 0;
+    unpack->images -= entry->size;
+    image = SDL_IOFromFile(unpack->temporary, "w+bx");
+    if (!image) {
+        import_FailToSave(import);
+        import_SetState(import, IMPORT_NOT_SAVED);
+        return 0;
+    }
+#ifndef _WIN32
+    /* The open stream stays usable, and closing it even on a crash frees all its space. */
+    SDL_RemovePath(unpack->temporary);
+#endif
+    result = import_Stream(import, entry->stream, image, (size_t)entry->size, NULL);
+    if (result == COPY_DONE && !SDL_FlushIO(image))
+        result = COPY_NOT_SAVED;
+    if (result == COPY_DONE) {
+        disc = DISC_OpenStream(image);
+        if (disc) {
+            ok = import_ReadImage(unpack, disc);
+            DISC_Close(disc);
+        } else {
+            SDL_snprintf(unpack->problem, sizeof(unpack->problem), "%s kan ikke leses som en CD. Prøv en annen kopi.",
+                entry->name);
+            ok = 1;
+        }
+    } else {
+        if (result == COPY_NOT_SAVED) {
+            import_FailToSave(import);
+            import_SetState(import, IMPORT_NOT_SAVED);
+        }
+        SDL_CloseIO(image);
+    }
+#ifdef _WIN32
+    SDL_RemovePath(unpack->temporary);
+#endif
+    return ok;
+}
+
+static int import_Prepare(Unpack *unpack, uint64_t missing, uint64_t direct, int files)
+{
+    Import *import = unpack->import;
+    const char *path;
+    int i;
+
+    /* A complete set of loose files needs no archive unless one fails verification. */
+    if (missing > direct) {
+        for (i = 0; (path = SOURCES_GetArchive(import->sources, i)) != NULL; i++) {
+            PACKED_Visit(path, &import->isCancelled, import_CountEntry, unpack, unpack->problem,
+                sizeof(unpack->problem));
+            if (SDL_GetAtomicInt(&import->isCancelled))
+                return 0;
+            if (unpack->tooLarge)
+                break;
+        }
+    }
+    if (unpack->tooLarge)
+        return import_HasSpace(import, direct, files);
+    return import_HasSpace(import, unpack->largest + SDL_min(missing, direct + unpack->images + unpack->loose), files);
+}
+
+static int import_Unpack(Unpack *unpack, uint64_t missing)
+{
+    Import *import = unpack->import;
+    const char *path;
+    int i;
+
+    if (!unpack->tooLarge && (unpack->imageCount || unpack->loose)) {
+        /* Share the remaining progress between unpacking the CDs and copying their files. */
+        import->progressPerByte = (1.0 - import->progress) / (unpack->images + missing);
+        import_SetState(import, IMPORT_UNPACKING);
+        for (i = 0; (path = SOURCES_GetArchive(import->sources, i)) != NULL; i++) {
+            PACKED_Visit(path, &import->isCancelled, import_UnpackEntry, unpack, unpack->problem,
+                sizeof(unpack->problem));
+            if (SDL_GetAtomicInt(&import->isCancelled) || import->status.state == IMPORT_NOT_SAVED)
+                return 0;
+        }
+    }
+    SDL_LockMutex(import->lock);
+    if (unpack->hasFiles)
+        import->status.hasFoundFiles = 1;
+    if (!*import->status.problem)
+        SDL_strlcpy(import->status.problem, unpack->problem, sizeof(import->status.problem));
+    SDL_UnlockMutex(import->lock);
+    return 1;
+}
+
+static int import_CopyMissing(Import *import)
+{
+    Unpack unpack = {0};
+    uint64_t missing = 0;
+    uint64_t direct = 0;
+    uint64_t left;
+    int files = 0;
+    int i;
+
+    unpack.import = import;
+    SDL_snprintf(unpack.temporary, sizeof(unpack.temporary), "%s/.flaklypa-cd.part", import->directory);
+#ifdef _WIN32
+    /* A forced exit can leave the temporary image behind on Windows. */
+    if (import->pathCount)
+        SDL_RemovePath(unpack.temporary);
+#endif
+    for (i = 0; i < GAMEFILES_count; i++) {
+        const GameFile *file = &GAMEFILES_list[i];
+
+        if (SDL_GetAtomicInt(&import->isCancelled))
+            return 0;
+        if (import->installed[i] != COPY_DONE) {
+            files++;
+            missing += file->size;
+            if (import_IsAvailable(import, file))
+                direct += file->size;
+        }
+    }
+    if (!import_Prepare(&unpack, missing, direct, files))
+        return 0;
+
+    left = missing;
+    if (direct) {
+        import_SetState(import, IMPORT_COPYING);
+        for (i = 0; i < GAMEFILES_count; i++) {
+            const GameFile *file = &GAMEFILES_list[i];
+            CopyResult result;
+
+            if (import->installed[i] == COPY_DONE)
+                continue;
+            result = import_Fetch(import, file);
+            import->installed[i] = SDL_max(result, import->installed[i]);
+            if (result >= COPY_DONE) {
+                if (!import_AddResult(import, file, result))
+                    return 0;
+                left -= file->size;
+                files--;
+            }
+        }
+    }
+    if (left && SOURCES_GetArchive(import->sources, 0)) {
+        if (direct == missing && !import_Prepare(&unpack, left, 0, files))
+            return 0;
+        if (!import_Unpack(&unpack, left))
+            return 0;
+    }
+    for (i = 0; i < GAMEFILES_count; i++) {
+        if (import->installed[i] < COPY_DONE)
+            import_AddResult(import, &GAMEFILES_list[i], import->installed[i]);
     }
     return 1;
 }
@@ -319,10 +660,12 @@ static int SDLCALL import_Run(void *data)
     if (IMPORT_IsNeeded(import->directory, import->record)) {
         if (!import_Check(import))
             return 0;
-        import_SetState(import, IMPORT_COPYING);
         import_FindSources(import);
-        if (!import_CopyMissing(import))
+        if (!import_CopyMissing(import)) {
+            if (SDL_GetAtomicInt(&import->isCancelled))
+                import_SetState(import, IMPORT_CANCELLED);
             return 0;
+        }
         if (!import->status.missing[0] && !import->status.missing[1] && !SDL_GetAtomicInt(&import->isCancelled))
             import_WriteRecord(import);
     }
@@ -409,14 +752,16 @@ int IMPORT_IsReady(const ImportStatus *status)
 
 int IMPORT_HasFailed(const ImportStatus *status)
 {
-    return status->state != IMPORT_DONE || status->unreadable || status->wrong || !status->hasFoundFiles;
+    return !IMPORT_IsReady(status)
+        && (status->state != IMPORT_DONE || status->unreadable || status->wrong || *status->problem
+            || !status->hasFoundFiles);
 }
 
 void IMPORT_Describe(const ImportStatus *status, const char *directory, char *text, size_t size)
 {
     if (status->state == IMPORT_NOT_SAVED)
-        SDL_snprintf(text, size, "Filene kunne ikke lagres i %s. Sjekk skrivetilgang og ledig plass (1,1 GB). (%s)",
-            directory, status->error);
+        SDL_snprintf(text, size, "Filene kunne ikke lagres i %s. Sjekk skrivetilgang og ledig plass. (%s)", directory,
+            status->error);
     else if (status->state == IMPORT_CANCELLED)
         SDL_strlcpy(text, "Avbrutt. Filene som er på plass, blir liggende.", size);
     else if (IMPORT_IsReady(status))
@@ -428,13 +773,10 @@ void IMPORT_Describe(const ImportStatus *status, const char *directory, char *te
         SDL_snprintf(text, size,
             "%s er skadet eller fra en annen utgave. Programmet trenger den norske gullutgaven fra 2002.",
             status->wrong->path);
+    else if (*status->problem)
+        SDL_strlcpy(text, status->problem, size);
     else if (status->hasFoundFiles)
         import_DescribeMissing(status, text, size);
-    else if (*status->archive)
-        SDL_snprintf(text, size, "%s er pakket. Pakk den ut, og velg mappa du pakket den ut i.", status->archive);
-    else if (*status->brokenImage)
-        SDL_snprintf(text, size, "%s kan ikke leses som en CD. Den er kanskje ikke lastet helt ned.",
-            status->brokenImage);
     else
-        SDL_strlcpy(text, "Fant ingen spillfiler der.", size);
+        SDL_strlcpy(text, "Fant ingen spillfiler der. Velg CD-ene eller mappa med spillet.", size);
 }
