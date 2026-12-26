@@ -348,15 +348,14 @@ static int import_AddResult(Import *import, const GameFile *file, CopyResult res
     return result <= COPY_DONE;
 }
 
-static void import_WriteRecord(Import *import)
+const GameFile *IMPORT_SaveRecord(const char *directory, const char *path)
 {
     char record[SHA256_TEXT_SIZE];
-    const GameFile *unreadable = import_MakeRecord(import->directory, record);
+    const GameFile *unreadable = import_MakeRecord(directory, record);
 
-    if (unreadable)
-        import_AddResult(import, unreadable, COPY_UNREADABLE);
-    else if (!SDL_SaveFile(import->record, record, SDL_strlen(record)))
+    if (!unreadable && path && !SDL_SaveFile(path, record, SDL_strlen(record)))
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Kontrollen må gjentas neste gang. (%s)", SDL_GetError());
+    return unreadable;
 }
 
 /* Keep the old file until a replacement has passed the check. */
@@ -657,18 +656,22 @@ static int SDLCALL import_Run(void *data)
 {
     Import *import = data;
 
-    if (IMPORT_IsNeeded(import->directory, import->record)) {
-        if (!import_Check(import))
-            return 0;
-        import_FindSources(import);
-        if (!import_CopyMissing(import)) {
-            if (SDL_GetAtomicInt(&import->isCancelled))
-                import_SetState(import, IMPORT_CANCELLED);
-            return 0;
-        }
-        if (!import->status.missing[0] && !import->status.missing[1] && !SDL_GetAtomicInt(&import->isCancelled))
-            import_WriteRecord(import);
+    if (!import_Check(import))
+        return 0;
+    import_FindSources(import);
+    if (!import_CopyMissing(import)) {
+        if (SDL_GetAtomicInt(&import->isCancelled))
+            import_SetState(import, IMPORT_CANCELLED);
+        return 0;
     }
+    if (!import->status.missing[0] && !import->status.missing[1] && !SDL_GetAtomicInt(&import->isCancelled)) {
+        const GameFile *unreadable = IMPORT_SaveRecord(import->directory, import->record);
+
+        if (unreadable)
+            import_AddResult(import, unreadable, COPY_UNREADABLE);
+    }
+    if (import->record && (import->status.missing[0] || import->status.missing[1]))
+        SDL_RemovePath(import->record);
     import_SetState(import, SDL_GetAtomicInt(&import->isCancelled) ? IMPORT_CANCELLED : IMPORT_DONE);
     return 0;
 }
@@ -681,7 +684,8 @@ Import *IMPORT_Start(const char *const *paths, int count, const char *directory,
     if (!import)
         return NULL;
     import->directory = SDL_strdup(directory);
-    import->record = SDL_strdup(record);
+    if (record)
+        import->record = SDL_strdup(record);
     import->installed = SDL_calloc(GAMEFILES_count, sizeof(*import->installed));
     import->paths = SDL_calloc(count + 1, sizeof(*import->paths));
     import->chunk = SDL_malloc(CHUNK_SIZE);
@@ -693,8 +697,8 @@ Import *IMPORT_Start(const char *const *paths, int count, const char *directory,
             break;
         import->pathCount++;
     }
-    if (import->directory && import->record && import->installed && import->pathCount == count && import->chunk
-        && import->sources && import->lock)
+    if (import->directory && (!record || import->record) && import->installed && import->pathCount == count
+        && import->chunk && import->sources && import->lock)
         import->thread = SDL_CreateThread(import_Run, "import", import);
     if (!import->thread) {
         IMPORT_Close(import);

@@ -4,9 +4,8 @@
 
 #define IMPORT_NAME_SIZE 256
 
-/* Puts the files of the game in place. Those that are there already are compared with their checksums, unless nothing
-   has changed since the last time, and the rest are copied from the places the user has chosen. Files that have been
-   copied are kept, so the CDs can be given one at a time. */
+/* Puts the files of the game in place. Those that are there already are checked again and missing files are copied
+   from the places the user has chosen. The CDs can be given one at a time. */
 typedef struct Import Import;
 
 typedef enum {
@@ -38,6 +37,9 @@ typedef struct {
 
 /* Tells whether files are missing or have changed. The record is the file that remembers how they were. */
 int IMPORT_IsNeeded(const char *directory, const char *record);
+
+/* Returns the first unreadable file. A temporary import has no record until it is installed. */
+const GameFile *IMPORT_SaveRecord(const char *directory, const char *path);
 
 Import *IMPORT_Start(const char *const *paths, int count, const char *directory, const char *record);
 void IMPORT_GetStatus(Import *import, ImportStatus *status);

@@ -18,12 +18,21 @@
 #define BUTTON_HEIGHT 36
 
 typedef enum {
+    PAGE_INSTALL,
+    PAGE_READY,
+    PAGE_FILES,
+    PAGE_REPLACE
+} Page;
+
+typedef enum {
     ACTION_NONE,
     ACTION_FILES,
     ACTION_DIRECTORY,
     ACTION_DRIVES,
     ACTION_CANCEL,
     ACTION_CHECK,
+    ACTION_MANAGE,
+    ACTION_KEEP,
     ACTION_PLAY,
     ACTION_HELP,
     ACTION_BACK,
@@ -47,6 +56,7 @@ typedef struct {
     SDL_Renderer *renderer;
     const char *directory;
     const char *record;
+    Replacement *files;
     Import *import;
     ImportStatus status;
     int total[DISCS];
@@ -54,6 +64,7 @@ typedef struct {
     Selection dropped;
     char message[MESSAGE_SIZE];
     const char *warning;
+    const char *notice;
     Button buttons[MAX_BUTTONS];
     int buttonCount;
     Action hovered;
@@ -62,11 +73,10 @@ typedef struct {
     int isChoosing;
     int isDragging;
     int showsHelp;
-    int readOnly;
+    Page page;
     int canRetry;
     int startsWhenChecked;
-    int isReady;
-    int isDone;
+    Action result;
 } Screen;
 
 static const SDL_Color white = {255, 255, 255, 255};
@@ -125,11 +135,23 @@ static void startscreen_Complain(Screen *screen, const char *text)
 
 static void startscreen_Import(Screen *screen, const char *const *paths, int count)
 {
-    if (screen->import || (screen->readOnly && count))
+    if (screen->import || (!screen->files && count))
         return;
-    screen->import = IMPORT_Start(paths, count, screen->directory, screen->record);
+    if (screen->page == PAGE_FILES && count) {
+        if (!REPLACEMENT_Begin(screen->files)) {
+            SDL_strlcpy(screen->message, SDL_GetError(), sizeof(screen->message));
+            screen->warning = "Kunne ikke klargjøre filbyttet. Se «Detaljer».";
+            return;
+        }
+        screen->directory = screen->files->incoming;
+        screen->page = PAGE_REPLACE;
+        SDL_zeroa(screen->installed);
+    }
+    screen->import =
+        IMPORT_Start(paths, count, screen->directory, screen->page == PAGE_REPLACE ? NULL : screen->record);
     if (screen->import) {
         screen->warning = NULL;
+        screen->notice = NULL;
         screen->hovered = ACTION_NONE;
         screen->focused = ACTION_NONE;
         screen->pressed = ACTION_NONE;
@@ -141,10 +163,14 @@ static void startscreen_Import(Screen *screen, const char *const *paths, int cou
     }
 }
 
+static int startscreen_CanChoose(const Screen *screen)
+{
+    return screen->files && screen->page != PAGE_READY && !screen->isChoosing && !screen->showsHelp && !screen->import;
+}
+
 static void startscreen_UseSelection(Screen *screen, Selection *selection)
 {
-    if (selection->count && !screen->isChoosing && !screen->showsHelp && !screen->import && !screen->isReady
-        && !screen->readOnly)
+    if (selection->count && startscreen_CanChoose(screen))
         startscreen_Import(screen, (const char *const *)selection->paths, selection->count);
     startscreen_ClearSelection(selection);
 }
@@ -185,6 +211,48 @@ static void startscreen_CountFiles(Screen *screen)
         screen->installed[i] = screen->total[i] - GAMEFILES_CountMissing(screen->directory, i + 1);
 }
 
+static void startscreen_Inspect(Screen *screen, int play)
+{
+    screen->page = PAGE_INSTALL;
+    screen->canRetry = !screen->files;
+    screen->focused = ACTION_NONE;
+    screen->hovered = ACTION_NONE;
+    screen->notice = NULL;
+    screen->warning = NULL;
+    startscreen_CountFiles(screen);
+    if (screen->installed[0] + screen->installed[1] == GAMEFILES_count) {
+        screen->startsWhenChecked = play;
+        startscreen_Import(screen, NULL, 0);
+    }
+}
+
+static void startscreen_Ready(Screen *screen, const char *notice)
+{
+    screen->page = PAGE_READY;
+    screen->canRetry = 0;
+    screen->focused = ACTION_PLAY;
+    screen->hovered = ACTION_NONE;
+    screen->pressed = ACTION_NONE;
+    screen->warning = NULL;
+    screen->notice = notice;
+    SDL_memcpy(screen->installed, screen->total, sizeof(screen->installed));
+}
+
+static void startscreen_Keep(Screen *screen)
+{
+    const char *notice = NULL;
+
+    if (screen->page == PAGE_REPLACE) {
+        REPLACEMENT_Discard(screen->files);
+        screen->directory = screen->files->game;
+        notice = "Du bruker fortsatt de samme spillfilene.";
+    }
+    if (IMPORT_IsNeeded(screen->directory, screen->record))
+        startscreen_Inspect(screen, 0);
+    else
+        startscreen_Ready(screen, notice);
+}
+
 static void startscreen_FollowImport(Screen *screen)
 {
     int i;
@@ -196,12 +264,42 @@ static void startscreen_FollowImport(Screen *screen)
     screen->import = NULL;
     IMPORT_Describe(&screen->status, screen->directory, screen->message, sizeof(screen->message));
     SDL_Log("%s", screen->message);
-    screen->isReady = IMPORT_IsReady(&screen->status);
-    screen->canRetry = !screen->isReady
-        && (screen->readOnly
-            || (screen->status.state == IMPORT_CANCELLED && !GAMEFILES_CountMissing(screen->directory, 0)));
+    if (IMPORT_IsReady(&screen->status)) {
+        if (screen->page == PAGE_REPLACE) {
+            if (!REPLACEMENT_Commit(screen->files, screen->record)) {
+                SDL_strlcpy(screen->message, SDL_GetError(), sizeof(screen->message));
+                screen->warning = "Kunne ikke bytte spillfiler. Se «Detaljer».";
+                startscreen_CountFiles(screen);
+                screen->canRetry = 1;
+                screen->focused = ACTION_CHECK;
+                return;
+            }
+            screen->directory = screen->files->game;
+            startscreen_Ready(screen, "De nye spillfilene er klare. Lagrede spill er beholdt.");
+        } else {
+            startscreen_Ready(screen, screen->page == PAGE_FILES ? "Alle spillfilene er i orden." : NULL);
+        }
+        if (screen->startsWhenChecked)
+            screen->result = ACTION_PLAY;
+        return;
+    }
+    screen->startsWhenChecked = 0;
+    if (screen->status.state == IMPORT_CANCELLED) {
+        if (screen->page == PAGE_REPLACE) {
+            startscreen_Keep(screen);
+            return;
+        }
+        if (screen->page == PAGE_FILES && !IMPORT_IsNeeded(screen->directory, screen->record)) {
+            startscreen_Ready(screen, "Kontrollen ble avbrutt.");
+            return;
+        }
+    }
+    if (screen->page == PAGE_FILES)
+        screen->page = PAGE_INSTALL;
+    screen->canRetry =
+        !screen->files || (screen->status.state == IMPORT_CANCELLED && !GAMEFILES_CountMissing(screen->directory, 0));
     screen->pressed = ACTION_NONE;
-    screen->focused = screen->isReady ? ACTION_PLAY : screen->canRetry ? ACTION_CHECK : ACTION_NONE;
+    screen->focused = screen->canRetry ? ACTION_CHECK : ACTION_NONE;
     screen->hovered = ACTION_NONE;
     if (screen->status.state == IMPORT_DONE) {
         for (i = 0; i < DISCS; i++)
@@ -209,10 +307,14 @@ static void startscreen_FollowImport(Screen *screen)
     } else {
         startscreen_CountFiles(screen);
     }
+    if (screen->page == PAGE_REPLACE && !screen->installed[0] && !screen->installed[1]) {
+        startscreen_Keep(screen);
+        if (screen->page != PAGE_READY)
+            return;
+        screen->page = PAGE_FILES;
+        screen->focused = ACTION_NONE;
+    }
     screen->warning = IMPORT_HasFailed(&screen->status) ? startscreen_Warning(screen) : NULL;
-    if (screen->isReady && screen->startsWhenChecked)
-        screen->isDone = 1;
-    screen->startsWhenChecked = 0;
 }
 
 static void startscreen_Act(Screen *screen, Action action)
@@ -240,6 +342,15 @@ static void startscreen_Act(Screen *screen, Action action)
     case ACTION_DRIVES:
         startscreen_ReadDrives(screen);
         break;
+    case ACTION_MANAGE:
+        screen->page = PAGE_FILES;
+        screen->hovered = ACTION_NONE;
+        screen->focused = ACTION_NONE;
+        screen->notice = NULL;
+        break;
+    case ACTION_KEEP:
+        startscreen_Keep(screen);
+        break;
     case ACTION_CHECK:
         startscreen_Import(screen, NULL, 0);
         break;
@@ -254,14 +365,16 @@ static void startscreen_Act(Screen *screen, Action action)
     case ACTION_BACK:
         screen->hovered = ACTION_NONE;
         screen->showsHelp = action == ACTION_HELP;
-        screen->focused = screen->showsHelp ? ACTION_BACK : ACTION_NONE;
+        screen->focused = screen->showsHelp ? ACTION_BACK : screen->page == PAGE_READY ? ACTION_PLAY : ACTION_NONE;
         break;
     case ACTION_QUIT:
-        screen->isReady = 0;
-        screen->isDone = 1;
+        screen->result = ACTION_QUIT;
         break;
     case ACTION_PLAY:
-        screen->isDone = 1;
+        if (IMPORT_IsNeeded(screen->directory, screen->record))
+            startscreen_Inspect(screen, 1);
+        else
+            screen->result = ACTION_PLAY;
         break;
     default:
         break;
@@ -291,9 +404,13 @@ static void startscreen_PlaceButtons(Screen *screen)
         startscreen_AddButton(screen, ACTION_CANCEL, "Avbryt", 389, BUTTON_TOP, 131, BUTTON_HEIGHT);
         return;
     }
-    if (screen->isReady) {
+    if (screen->page == PAGE_READY) {
         startscreen_AddButton(screen, ACTION_PLAY, "Spill", 389, BUTTON_TOP, 131, BUTTON_HEIGHT);
-    } else if (screen->canRetry) {
+        if (screen->files)
+            startscreen_AddButton(screen, ACTION_MANAGE, "Spillfiler…", 260, BUTTON_TOP, 119, BUTTON_HEIGHT);
+        return;
+    }
+    if (screen->canRetry) {
         startscreen_AddButton(screen, ACTION_CHECK, "Kontroller på nytt", 350, BUTTON_TOP, 170, BUTTON_HEIGHT);
     } else {
         startscreen_AddButton(screen, ACTION_DIRECTORY, "Velg mappe…", 389, BUTTON_TOP, 131, BUTTON_HEIGHT);
@@ -302,7 +419,12 @@ static void startscreen_PlaceButtons(Screen *screen)
     }
     if (screen->warning && screen->warning != screen->message && *screen->message)
         startscreen_AddButton(screen, ACTION_DETAILS, "Detaljer", 432, 190, 88, 32);
-    startscreen_AddButton(screen, ACTION_HELP, "?", 24, BUTTON_TOP, 36, BUTTON_HEIGHT);
+    else if (screen->page == PAGE_FILES)
+        startscreen_AddButton(screen, ACTION_CHECK, "Kontroller", 402, 190, 118, 32);
+    if (screen->page == PAGE_FILES || screen->page == PAGE_REPLACE)
+        startscreen_AddButton(screen, ACTION_KEEP, "Tilbake", MARGIN, BUTTON_TOP, 94, BUTTON_HEIGHT);
+    else
+        startscreen_AddButton(screen, ACTION_HELP, "?", 24, BUTTON_TOP, 36, BUTTON_HEIGHT);
 }
 
 static void startscreen_Circle(float x, float y, float radius, SDL_Color color)
@@ -314,7 +436,8 @@ static void startscreen_DrawButton(const Screen *screen, const Button *button)
 {
     const SDL_FRect *r = &button->rect;
     int help = button->action == ACTION_HELP;
-    int primary = button->action == ACTION_DIRECTORY || button->action == ACTION_PLAY || button->action == ACTION_CHECK;
+    int primary = button->action == ACTION_DIRECTORY || button->action == ACTION_PLAY
+        || (button->action == ACTION_CHECK && screen->page != PAGE_FILES);
     int focused = screen->focused == button->action && !screen->isChoosing;
     int hover = screen->hovered == button->action && !screen->isChoosing;
     int pressed = screen->pressed == button->action && hover;
@@ -388,7 +511,7 @@ static void startscreen_DrawHelp(void)
     CANVAS_Write("Spillet trenger 1,1 GB. Arkiver krever ekstra plass under import.", MARGIN, 77, CANVAS_REGULAR, 14,
         muted);
     CANVAS_Write("Velg mappe", MARGIN, 111, CANVAS_BOLD, 14, ink);
-    CANVAS_WriteLines("Velg hele mappa «flaklypagullutgave» eller mappa der spillet er installert.", 146, 111,
+    CANVAS_WriteLines("Velg mappa med begge CD-ene eller mappa der spillet er installert.", 146, 111,
         CANVAS_WIDTH - 146 - MARGIN, CANVAS_REGULAR, 14, muted);
     CANVAS_Write("Velg filer", MARGIN, 160, CANVAS_BOLD, 14, ink);
     CANVAS_WriteLines("Velg ISO, BIN/CUE, IMG/CCD, MDF/MDS eller NRG. ZIP og 7z kan åpnes direkte.", 146, 160,
@@ -402,7 +525,8 @@ static void startscreen_DrawProgress(const Screen *screen)
     float progress = screen->status.progress;
     char text[32];
 
-    CANVAS_Write("Gjør spillet klart", MARGIN, 143, CANVAS_BOLD, 17, ink);
+    CANVAS_Write(screen->page == PAGE_FILES ? "Kontrollerer spillfilene" : "Gjør spillet klart", MARGIN, 143,
+        CANVAS_BOLD, 17, ink);
     SDL_snprintf(text, sizeof(text), "%d %%", (int)(progress * 100));
     CANVAS_Write(text, CANVAS_WIDTH - MARGIN - CANVAS_GetTextWidth(text, CANVAS_BOLD, 14), 146, CANVAS_BOLD, 14, ink);
     CANVAS_Box(MARGIN, 181, INNER_WIDTH, 8, 4, divider);
@@ -416,9 +540,12 @@ static void startscreen_DrawStatus(const Screen *screen)
     const char *hint = "Du kan også dra mappa eller CD-filene inn i vinduet.";
     Action action = screen->hovered ? screen->hovered : screen->focused;
 
-    if (screen->isReady) {
-        title = "Begge CD-ene er klare.";
-        hint = "Neste gang starter spillet direkte.";
+    if (screen->page == PAGE_READY) {
+        title = "Klart til å spille";
+        hint = screen->notice;
+    } else if (screen->page == PAGE_FILES) {
+        title = screen->warning ? "Ingen filer ble byttet." : "Spillfiler";
+        hint = "Velg nye filer for å bytte. Lagrede spill beholdes.";
     } else if (screen->canRetry) {
         title = "Spillfilene må kontrolleres.";
         hint = "Velg «Kontroller på nytt» for å fortsette.";
@@ -426,23 +553,33 @@ static void startscreen_DrawStatus(const Screen *screen)
         title = screen->installed[0] == screen->total[0] ? "Legg til CD 2." : "Legg til CD 1.";
         hint = "Du trenger bare å gjøre dette én gang.";
     }
+    if (screen->page == PAGE_REPLACE && !screen->canRetry) {
+        if (!screen->installed[0] && !screen->installed[1])
+            title = "Velg nye spillfiler.";
+        hint = "Du beholder de gamle filene til begge CD-ene er klare.";
+    }
     if (screen->isChoosing)
         hint = "Venter på filvalg …";
     else if (screen->warning)
         hint = screen->warning;
+    else if (action == ACTION_MANAGE)
+        hint = "Kontroller spillfilene eller velg nye.";
+    else if (action == ACTION_CHECK && screen->page == PAGE_FILES)
+        hint = "Sjekk om spillfiler mangler eller er skadet.";
     else if (action == ACTION_FILES)
         hint = "Velg CD-filer, ZIP eller 7z. Du kan velge begge platene samtidig.";
     else if (action == ACTION_DIRECTORY)
-        hint = "Du kan bruke «flaklypagullutgave» eller et installert spill.";
+        hint = "Velg mappa med CD-filene eller et installert spill.";
     else if (action == ACTION_DRIVES)
         hint = "Sett inn én plate om gangen.";
     else if (action == ACTION_HELP)
         hint = "Hjelp med spillfiler (F1)";
-    else if (screen->status.state == IMPORT_CANCELLED)
+    else if (screen->page == PAGE_INSTALL && screen->status.state == IMPORT_CANCELLED)
         hint = "Avbrutt. Du kan fortsette der du slapp.";
     CANVAS_Write(title, MARGIN, 121, CANVAS_BOLD, 17, ink);
-    CANVAS_WriteLines(hint, MARGIN, 148, INNER_WIDTH, CANVAS_REGULAR, 14,
-        screen->warning && !screen->isChoosing ? red : muted);
+    if (hint)
+        CANVAS_WriteLines(hint, MARGIN, 148, INNER_WIDTH, CANVAS_REGULAR, 14,
+            screen->warning && !screen->isChoosing ? red : muted);
 }
 
 static void startscreen_Draw(Screen *screen)
@@ -530,7 +667,11 @@ static void startscreen_PressKey(Screen *screen, const SDL_KeyboardEvent *event)
         startscreen_Act(screen, screen->focused);
         break;
     case SDLK_ESCAPE:
-        startscreen_Act(screen, screen->showsHelp ? ACTION_BACK : screen->import ? ACTION_CANCEL : ACTION_QUIT);
+        startscreen_Act(screen,
+            screen->showsHelp                                                  ? ACTION_BACK
+                : screen->import                                               ? ACTION_CANCEL
+                : (screen->page == PAGE_FILES || screen->page == PAGE_REPLACE) ? ACTION_KEEP
+                                                                               : ACTION_QUIT);
         break;
     }
 }
@@ -553,8 +694,7 @@ static void startscreen_HandleEvent(Screen *screen, const SDL_Event *event)
         startscreen_Act(screen, ACTION_QUIT);
         break;
     case SDL_EVENT_DROP_BEGIN:
-        screen->isDragging =
-            !screen->import && !screen->isReady && !screen->readOnly && !screen->isChoosing && !screen->showsHelp;
+        screen->isDragging = startscreen_CanChoose(screen);
         break;
     case SDL_EVENT_DROP_FILE:
         startscreen_AddPath(&screen->dropped, event->drop.data);
@@ -594,15 +734,15 @@ static void startscreen_Run(Screen *screen)
     SDL_Event event;
 
     startscreen_PlaceButtons(screen);
-    while (!screen->isDone) {
+    while (!screen->result) {
         startscreen_Draw(screen);
         if (SDL_WaitEventTimeout(&event, screen->import ? WORKING_DELAY : -1)) {
             do {
                 startscreen_HandleEvent(screen, &event);
                 startscreen_PlaceButtons(screen);
-            } while (!screen->isDone && SDL_PollEvent(&event));
+            } while (!screen->result && SDL_PollEvent(&event));
         }
-        if (screen->import && !screen->isDone) {
+        if (screen->import && !screen->result) {
             startscreen_FollowImport(screen);
             startscreen_PlaceButtons(screen);
         }
@@ -610,24 +750,26 @@ static void startscreen_Run(Screen *screen)
 }
 
 int STARTSCREEN_Show(SDL_Window *window, SDL_Renderer *renderer, const char *directory, const char *record,
-    int readOnly)
+    Replacement *files, int hasScene)
 {
     static Screen screen;
     SDL_RendererLogicalPresentation presentation;
     int width, height, windowWidth, windowHeight, i;
     float density, scale;
+    int verified = !IMPORT_IsNeeded(directory, record);
 
+    SDL_zero(screen);
+    if (verified && (!files || hasScene))
+        return 1;
     if (!CANVAS_Open())
         return -1;
     if (!selectionEvent)
         selectionEvent = SDL_RegisterEvents(1);
-    SDL_zero(screen);
     screen.window = window;
     screen.renderer = renderer;
     screen.directory = directory;
     screen.record = record;
-    screen.readOnly = readOnly;
-    screen.canRetry = readOnly;
+    screen.files = files;
     SDL_GetRenderLogicalPresentation(renderer, &width, &height, &presentation);
     SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
     SDL_GetWindowSize(window, &windowWidth, &windowHeight);
@@ -644,23 +786,24 @@ int STARTSCREEN_Show(SDL_Window *window, SDL_Renderer *renderer, const char *dir
     SDL_ShowWindow(window);
     for (i = 0; i < GAMEFILES_count; i++)
         screen.total[GAMEFILES_GetDisc(&GAMEFILES_list[i]) - 1]++;
-    startscreen_CountFiles(&screen);
-    if (screen.installed[0] + screen.installed[1] == GAMEFILES_count) {
-        screen.startsWhenChecked = 1;
-        startscreen_Import(&screen, NULL, 0);
-    }
+    if (verified)
+        startscreen_Ready(&screen, NULL);
+    else
+        startscreen_Inspect(&screen, !files || hasScene);
     startscreen_Run(&screen);
     if (screen.import) {
         IMPORT_Cancel(screen.import);
         IMPORT_Close(screen.import);
     }
+    if (screen.page == PAGE_REPLACE)
+        REPLACEMENT_Discard(files);
     startscreen_ClearSelection(&screen.dropped);
-    if (screen.isReady) {
+    if (screen.result == ACTION_PLAY) {
         SDL_SetWindowResizable(window, true);
         SDL_SetWindowSize(window, windowWidth, windowHeight);
         SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
     }
     SDL_SetRenderLogicalPresentation(renderer, width, height, presentation);
     CANVAS_Close();
-    return screen.isReady;
+    return screen.result == ACTION_PLAY;
 }

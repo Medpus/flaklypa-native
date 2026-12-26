@@ -6,6 +6,7 @@
 #include "launcher/import.h"
 #include "launcher/instance.h"
 #include "launcher/profiles.h"
+#include "launcher/replacement.h"
 #include "launcher/startscreen.h"
 #include "platform/files.h"
 #include "platform/registry.h"
@@ -79,10 +80,15 @@ static int main_ReadOptions(Options *options, int argc, char *argv[])
 /* Imports the files without a window. */
 static int main_Import(const Options *options, const char *directory, const char *record)
 {
-    Import *import = IMPORT_Start(options->imports, options->importCount, directory, record);
+    Import *import;
     ImportStatus status;
     char text[TEXT_SIZE];
 
+    if (!IMPORT_IsNeeded(directory, record)) {
+        SDL_Log("Alle spillfilene er på plass.");
+        return 0;
+    }
+    import = IMPORT_Start(options->imports, options->importCount, directory, record);
     if (!import) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Kunne ikke starte importen. (%s)", SDL_GetError());
         return 1;
@@ -151,9 +157,10 @@ static int main_CheckProfiles(const char *user)
     return 0;
 }
 
-static int main_Play(const Options *options, const char *user, const char *game, const char *record)
+static int main_Play(const Options *options, const char *user, const char *game, const char *record, Replacement *files)
 {
     char text[TEXT_SIZE];
+    int ready;
     int missing = options->game ? GAMEFILES_CountMissing(game, 0) : 0;
 
     if (missing) {
@@ -164,14 +171,11 @@ static int main_Play(const Options *options, const char *user, const char *game,
         SDL_snprintf(text, sizeof(text), "Vinduet kunne ikke åpnes. (%s)", SDL_GetError());
         return main_Fail(text, 1);
     }
-    if (IMPORT_IsNeeded(game, record)) {
-        int ready = STARTSCREEN_Show(WINDOW_Get(), WINDOW_GetRenderer(), game, record, options->game != NULL);
-
-        if (ready < 0)
-            return main_Fail("Kunne ikke vise startvinduet.", 1);
-        if (!ready)
-            return 0;
-    }
+    ready = STARTSCREEN_Show(WINDOW_Get(), WINDOW_GetRenderer(), game, record, files, *options->scene != 0);
+    if (ready < 0)
+        return main_Fail("Kunne ikke vise startvinduet.", 1);
+    if (!ready)
+        return 0;
     if (main_CheckProfiles(user))
         return 1;
     FILES_SetDirectories(game, user);
@@ -182,6 +186,7 @@ static int main_Play(const Options *options, const char *user, const char *game,
 int main(int argc, char *argv[])
 {
     Options options;
+    Replacement files;
     char user[PATH_SIZE];
     char game[PATH_SIZE];
     char record[PATH_SIZE];
@@ -198,10 +203,12 @@ int main(int argc, char *argv[])
     }
     if (!INSTANCE_Lock(user))
         return main_Fail(SDL_GetError(), !options.imports);
+    if (!options.game && !REPLACEMENT_Recover(&files, game))
+        return main_Fail(SDL_GetError(), !options.imports);
     SDL_snprintf(record, sizeof(record), "%s/checked.txt", user);
     if (options.imports)
         return main_Import(&options, game, record);
-    result = main_Play(&options, user, game, record);
+    result = main_Play(&options, user, game, record, options.game ? NULL : &files);
     WINDOW_Close();
     SDL_Quit();
     return result;
