@@ -11,6 +11,10 @@ SDL_Renderer *WINDOW_GetRenderer(void);
 void WINDOW_ToggleFullscreen(void);
 int WINDOW_IsFullscreen(void);
 
+/* For screens without a keyboard next to them. Does nothing on a computer. */
+void WINDOW_ShowKeyboard(int isShown);
+void WINDOW_PressTouchKey(int code, int isPressed);
+
 /* Tells the game that it is active, which starts its clock. */
 void WINDOW_Activate(void);
 

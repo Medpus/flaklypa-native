@@ -7,6 +7,9 @@
 #include "platform/files.h"
 #include "platform/gdi.h"
 #include "platform/jpeg.h"
+#ifdef SDL_PLATFORM_ANDROID
+#include "platform/android.h"
+#endif
 
 #define PRINTS_FOLDER FILES_USER_DRIVE "\\Prints"
 #define MAX_PRINTS 10000
@@ -208,6 +211,19 @@ static int print_WritePdf(FILE *file, const Page *page)
     return !ferror(file);
 }
 
+#ifdef SDL_PLATFORM_ANDROID
+
+/* Other programs cannot read the files of this one. */
+static void print_Open(const char *path)
+{
+    char real[PATH_SIZE];
+
+    if (FILES_Resolve(path, real, sizeof(real)))
+        ANDROID_PrintFile(real);
+}
+
+#else
+
 /* A file URL wants the whole path, with forward slashes and everything unusual written as numbers. */
 static void print_Open(const char *path)
 {
@@ -245,6 +261,8 @@ static void print_Open(const char *path)
     url[length] = '\0';
     SDL_OpenURL(url);
 }
+
+#endif
 
 int EndDoc(HDC context)
 {

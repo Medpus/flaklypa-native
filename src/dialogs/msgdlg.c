@@ -13,6 +13,7 @@
 #include "gui/button.h"
 #include "gui/dialog.h"
 #include "gui/tooltip.h"
+#include "platform/touch.h"
 
 #define HANDLER_PRIORITY 50
 
@@ -177,6 +178,7 @@ static int msgdlg_ShowAt(int x, int y, char *title, char *text, int buttons)
 
     GAME_Pause(1);
     HANDLER_Post(EVENT_DIALOG_OPEN, 0, 0, 0, 0, 0, 0, 0);
+    TOUCH_SetDialog(1);
     BITFONT_Load(&textFont, "Comic Sans MS_10_");
     BITFONT_Load(&titleFont, "Amerigo BT_14_");
     msgdlg_LoadBackdrop();
@@ -196,6 +198,7 @@ static int msgdlg_ShowAt(int x, int y, char *title, char *text, int buttons)
     DRAW_DestroyFont(&textFont);
     DRAW_DestroyFont(&titleFont);
     HANDLER_Post(EVENT_DIALOG_CLOSE, 0, 0, 0, 0, 0, 0, 0);
+    TOUCH_SetDialog(0);
     GAME_Pause(0);
     return result;
 }

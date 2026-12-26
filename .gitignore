@@ -1,0 +1,14 @@
+# What CMake makes when the project is built in its own directory
+/CMakeCache.txt
+/CMakeFiles/
+/CPackConfig.cmake
+/CPackSourceConfig.cmake
+/Makefile
+/_deps/
+/cmake_install.cmake
+/flaklypa
+/fonts/
+/icon.c
+
+# Separate build directories
+/build*/

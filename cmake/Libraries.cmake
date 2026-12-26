@@ -2,8 +2,15 @@
 # Give FETCHCONTENT_TRY_FIND_PACKAGE_MODE=NEVER to build them into the program, which makes it run on its own.
 include(FetchContent)
 
-set(SDL_SHARED OFF)
-set(SDL_STATIC ON)
+if(ANDROID)
+    # The Java part of SDL loads the library by its name.
+    set(SDL_SHARED ON)
+    set(SDL_STATIC OFF)
+    set(FETCHCONTENT_TRY_FIND_PACKAGE_MODE NEVER)
+else()
+    set(SDL_SHARED OFF)
+    set(SDL_STATIC ON)
+endif()
 set(SDL_TEST_LIBRARY OFF)
 FetchContent_Declare(SDL3
     URL https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz

@@ -3,7 +3,11 @@
 #include "platform/audio.h"
 #include "platform/keys.h"
 #include "platform/text.h"
+#include "platform/touch.h"
 #include "platform/windows.h"
+#ifdef SDL_PLATFORM_ANDROID
+#include "platform/android.h"
+#endif
 
 #define PICTURE_WIDTH 800
 #define PICTURE_HEIGHT 600
@@ -13,6 +17,15 @@
 #define MAX_MESSAGES 256
 #define TITLE_SIZE 256
 #define MESSAGE_SIZE 4096
+
+#ifdef SDL_PLATFORM_ANDROID
+#define WINDOW_FLAGS SDL_WINDOW_FULLSCREEN
+
+/* InputType: text over several lines, so ENTER is a key, where every letter arrives as it is typed */
+#define KEYBOARD_TYPE (0x1 | 0x20000 | 0x80000 | 0x90)
+#else
+#define WINDOW_FLAGS SDL_WINDOW_RESIZABLE
+#endif
 
 extern const unsigned char ICON_png[];
 extern const unsigned int ICON_pngSize;
@@ -38,10 +51,14 @@ int WINDOW_Open(void)
 {
     if (window)
         return 1;
+#ifdef SDL_PLATFORM_ANDROID
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+#endif
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
         return 0;
     if (!SDL_CreateWindowAndRenderer("", PICTURE_WIDTH, PICTURE_HEIGHT,
-            SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer))
+            SDL_WINDOW_HIDDEN | WINDOW_FLAGS | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer))
         return 0;
     SDL_SetRenderVSync(renderer, 1);
     icon = SDL_LoadPNG_IO(SDL_IOFromConstMem(ICON_png, ICON_pngSize), true);
@@ -89,23 +106,68 @@ void WINDOW_ToggleFullscreen(void)
     SDL_SetWindowFullscreen(window, !WINDOW_IsFullscreen());
 }
 
+static int window_CreatePicture(void)
+{
+    SDL_DestroyTexture(picture);
+    picture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, pictureWidth,
+        pictureHeight);
+    return picture != NULL;
+}
+
 int WINDOW_SetPictureSize(int width, int height)
 {
     if (picture && width == pictureWidth && height == pictureHeight)
         return 1;
-    SDL_DestroyTexture(picture);
     pictureWidth = width;
     pictureHeight = height;
-    picture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, width, height);
+#ifndef SDL_PLATFORM_ANDROID
     SDL_SetRenderLogicalPresentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    return picture != NULL;
+#endif
+    return window_CreatePicture();
 }
+
+#ifdef SDL_PLATFORM_ANDROID
+
+/* The picture moves up and shrinks when the keyboard covers a part of the screen. */
+static void window_GetPictureRect(SDL_FRect *rect)
+{
+    int width, height;
+    float scale;
+
+    SDL_GetRenderOutputSize(renderer, &width, &height);
+    height = SDL_max(height - ANDROID_GetKeyboardHeight(), height / 4);
+    scale = SDL_min((float)width / pictureWidth, (float)height / pictureHeight);
+    rect->w = pictureWidth * scale;
+    rect->h = pictureHeight * scale;
+    rect->x = (width - rect->w) / 2;
+    rect->y = (height - rect->h) / 2;
+}
+
+static void window_DrawPicture(void)
+{
+    SDL_FRect rect;
+    int width, height;
+
+    window_GetPictureRect(&rect);
+    SDL_RenderTexture(renderer, picture, NULL, &rect);
+    SDL_GetRenderOutputSize(renderer, &width, &height);
+    TOUCH_Draw(renderer, (float)width, (float)height);
+}
+
+#else
+
+static void window_DrawPicture(void)
+{
+    SDL_RenderTexture(renderer, picture, NULL, NULL);
+}
+
+#endif
 
 static void window_Draw(void)
 {
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
     SDL_RenderClear(renderer);
-    SDL_RenderTexture(renderer, picture, NULL, NULL);
+    window_DrawPicture();
     SDL_RenderPresent(renderer);
 }
 
@@ -149,6 +211,8 @@ static void window_SetActive(int active)
     if (!isShown || active == isActive)
         return;
     isActive = active;
+    if (!active)
+        TOUCH_ReleaseAll();
     AUDIO_Pause(!active);
     window_Post(WM_ACTIVATE, active, 0);
 }
@@ -159,6 +223,36 @@ void WINDOW_Activate(void)
         return;
     isActive = 1;
     windowProc(NULL, WM_ACTIVATE, WA_ACTIVE, 0);
+}
+
+static void window_PostKey(int code)
+{
+    window_Post(WM_KEYDOWN, code, 0);
+    if (code == VK_BACK || code == VK_TAB || code == VK_RETURN || code == VK_ESCAPE)
+        window_Post(WM_CHAR, code, 0);
+}
+
+void WINDOW_PressTouchKey(int code, int isPressed)
+{
+    if (isPressed)
+        window_PostKey(code);
+    else
+        window_Post(WM_KEYUP, code, 0);
+}
+
+void WINDOW_ShowKeyboard(int isShown)
+{
+#ifdef SDL_PLATFORM_ANDROID
+    if (isShown) {
+        SDL_PropertiesID properties = SDL_CreateProperties();
+
+        SDL_SetNumberProperty(properties, SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER, KEYBOARD_TYPE);
+        SDL_StartTextInputWithProperties(window, properties);
+        SDL_DestroyProperties(properties);
+    } else {
+        SDL_StopTextInput(window);
+    }
+#endif
 }
 
 static void window_PressKey(const SDL_KeyboardEvent *event)
@@ -172,9 +266,7 @@ static void window_PressKey(const SDL_KeyboardEvent *event)
     }
     if (!code || event->mod & (SDL_KMOD_LALT | SDL_KMOD_GUI))
         return;
-    window_Post(WM_KEYDOWN, code, 0);
-    if (code == VK_BACK || code == VK_TAB || code == VK_RETURN || code == VK_ESCAPE)
-        window_Post(WM_CHAR, code, 0);
+    window_PostKey(code);
 }
 
 static void window_EnterText(const char *text)
@@ -205,9 +297,83 @@ static void window_PressButton(const SDL_MouseButtonEvent *event)
         window_MoveMouse(isDouble ? WM_RBUTTONDBLCLK : WM_RBUTTONDOWN, event->x, event->y, 0);
 }
 
+#ifdef SDL_PLATFORM_ANDROID
+
+static void window_ScaleToPicture(float *x, float *y)
+{
+    SDL_FRect rect;
+
+    window_GetPictureRect(&rect);
+    *x = (*x - rect.x) * pictureWidth / rect.w;
+    *y = (*y - rect.y) * pictureHeight / rect.h;
+}
+
+static void window_HandleFinger(const SDL_TouchFingerEvent *finger)
+{
+    int width, height;
+    float x, y;
+    TouchAction action;
+
+    SDL_GetRenderOutputSize(renderer, &width, &height);
+    action = TOUCH_HandleFinger(finger, (float)width, (float)height);
+    x = finger->x * width;
+    y = finger->y * height;
+    window_ScaleToPicture(&x, &y);
+    switch (action) {
+    case TOUCH_PRESS:
+    case TOUCH_DOUBLE_PRESS:
+        /* The mouse has not passed over what the finger lands on. */
+        window_MoveMouse(WM_MOUSEMOVE, x, y, 0);
+        window_MoveMouse(action == TOUCH_PRESS ? WM_LBUTTONDOWN : WM_LBUTTONDBLCLK, x, y, SDL_BUTTON_LMASK);
+        break;
+    case TOUCH_RIGHT_PRESS:
+        window_MoveMouse(WM_RBUTTONDOWN, x, y, 0);
+        break;
+    case TOUCH_MOVE:
+        window_MoveMouse(WM_MOUSEMOVE, x, y, SDL_BUTTON_LMASK);
+        break;
+    case TOUCH_RELEASE:
+        window_MoveMouse(WM_LBUTTONUP, x, y, 0);
+        break;
+    default:
+        break;
+    }
+}
+
+/* Returns whether the event was one that only comes from Android. */
+static int window_HandleAndroidEvent(SDL_Event *event)
+{
+    switch (event->type) {
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_CANCELED:
+        window_HandleFinger(&event->tfinger);
+        return 1;
+    case SDL_EVENT_RENDER_DEVICE_RESET:
+        window_CreatePicture();
+        return 1;
+    case SDL_EVENT_MOUSE_MOTION:
+        window_ScaleToPicture(&event->motion.x, &event->motion.y);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        window_ScaleToPicture(&event->button.x, &event->button.y);
+        break;
+    }
+    return 0;
+}
+
+#endif
+
 static void window_HandleEvent(SDL_Event *event)
 {
+#ifdef SDL_PLATFORM_ANDROID
+    if (window_HandleAndroidEvent(event))
+        return;
+#else
     SDL_ConvertEventToRenderCoordinates(renderer, event);
+#endif
     switch (event->type) {
     case SDL_EVENT_QUIT:
         window_Post(WM_CLOSE, 0, 0);
@@ -240,6 +406,7 @@ static void window_HandleEvent(SDL_Event *event)
     }
 }
 
+#ifndef SDL_PLATFORM_ANDROID
 /* The system asks for a new picture when the window has been covered or changes its size. */
 static bool SDLCALL window_WatchEvent(void *data, SDL_Event *event)
 {
@@ -247,6 +414,7 @@ static bool SDLCALL window_WatchEvent(void *data, SDL_Event *event)
         window_Draw();
     return true;
 }
+#endif
 
 static void window_ReadEvents(void)
 {
@@ -325,8 +493,13 @@ HWND CreateWindowEx(DWORD extendedStyle, LPCSTR className, LPCSTR title, DWORD s
     if (!WINDOW_Open())
         return NULL;
     SetWindowText(NULL, title);
+#ifdef SDL_PLATFORM_ANDROID
+    /* The size changes on another thread here, and text input would cover the game with a keyboard. */
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+#else
     SDL_AddEventWatch(window_WatchEvent, NULL);
     SDL_StartTextInput(window);
+#endif
     return (HWND)window;
 }
 

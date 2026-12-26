@@ -5,13 +5,34 @@
 #include <locale.h>
 
 #include "launcher/disc.h"
+#include "launcher/picker.h"
 
 #define BLOCK_SIZE 65536
 #define MAX_ENTRIES 16384
 #define MAX_IMAGE_SIZE (1024 * 1024 * 1024)
 #define MAX_PATH_SIZE 4096
 
-static int packed_Open(struct archive *archive, const char *path)
+#ifdef SDL_PLATFORM_ANDROID
+
+/* The archive reads from the document of the stream, which must stay open for as long. */
+static int packed_Open(struct archive *archive, const char *path, SDL_IOStream **document)
+{
+    Sint64 file;
+
+    archive_read_support_format_zip_seekable(archive);
+    archive_read_support_format_7zip(archive);
+    archive_read_support_format_rar(archive);
+    archive_read_support_format_rar5(archive);
+    *document = PICKER_Open(path);
+    if (!*document)
+        return 0;
+    file = SDL_GetNumberProperty(SDL_GetIOProperties(*document), SDL_PROP_IOSTREAM_FILE_DESCRIPTOR_NUMBER, -1);
+    return file >= 0 && archive_read_open_fd(archive, (int)file, BLOCK_SIZE) == ARCHIVE_OK;
+}
+
+#else
+
+static int packed_Open(struct archive *archive, const char *path, SDL_IOStream **document)
 {
     archive_read_support_format_zip_seekable(archive);
     archive_read_support_format_7zip(archive);
@@ -29,6 +50,8 @@ static int packed_Open(struct archive *archive, const char *path)
     return archive_read_open_filename(archive, path, BLOCK_SIZE) == ARCHIVE_OK;
 #endif
 }
+
+#endif
 
 static size_t SDLCALL packed_Read(void *data, void *buffer, size_t size, SDL_IOStatus *status)
 {
@@ -110,6 +133,7 @@ void PACKED_Visit(const char *path, SDL_AtomicInt *isCancelled, PackedVisitor vi
     struct archive *archive;
     struct archive_entry *header;
     SDL_IOStreamInterface functions;
+    SDL_IOStream *document = NULL;
     PackedEntry entry;
     int result = ARCHIVE_FATAL;
     int found = 0;
@@ -128,7 +152,7 @@ void PACKED_Visit(const char *path, SDL_AtomicInt *isCancelled, PackedVisitor vi
     SDL_INIT_INTERFACE(&functions);
     functions.read = packed_Read;
     entry.stream = SDL_OpenIO(&functions, archive);
-    if (archive && entry.stream && packed_Open(archive, path)) {
+    if (archive && entry.stream && packed_Open(archive, path, &document)) {
         while (!SDL_GetAtomicInt(isCancelled)) {
             char member[MAX_PATH_SIZE];
 
@@ -158,6 +182,8 @@ void PACKED_Visit(const char *path, SDL_AtomicInt *isCancelled, PackedVisitor vi
         SDL_CloseIO(entry.stream);
     if (archive)
         archive_read_free(archive);
+    if (document)
+        SDL_CloseIO(document);
 #ifndef _WIN32
     if (previous)
         uselocale(previous);

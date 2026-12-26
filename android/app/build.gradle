@@ -1,0 +1,104 @@
+import java.security.MessageDigest
+
+plugins {
+    id 'com.android.application'
+}
+
+def source = rootDir.parentFile
+
+// The version and the SDL release are set in the CMake files only.
+def numbers = (new File(source, 'CMakeLists.txt').text =~ /VERSION (\d+)\.(\d+)\.(\d+) LANGUAGES/)[0]
+def sdl = (new File(source, 'cmake/Libraries.cmake').text
+    =~ /URL (\S+\/(SDL3-[\d.]+)\.tar\.gz)\s+URL_HASH SHA256=(\w+)/)[0]
+def sdlDirectory = new File(rootDir, ".sdl/${sdl[2]}")
+
+// The app needs the Java part of SDL, which has to be there before CMake would have downloaded it.
+if (!sdlDirectory.exists()) {
+    def download = new File(rootDir, ".sdl/${sdl[2]}.tar.gz")
+
+    download.parentFile.mkdirs()
+    logger.lifecycle("Downloading ${sdl[1]}")
+    new URL(sdl[1]).withInputStream { input -> download.withOutputStream { it << input } }
+    if (MessageDigest.getInstance('SHA-256').digest(download.bytes).encodeHex().toString() != sdl[3]) {
+        download.delete()
+        throw new GradleException("${sdl[1]} does not have the expected contents.")
+    }
+    copy {
+        from tarTree(resources.gzip(download))
+        into "${sdlDirectory}.part"
+    }
+    if (!new File("${sdlDirectory}.part/${sdl[2]}").renameTo(sdlDirectory)) {
+        throw new GradleException("${sdlDirectory} could not be created.")
+    }
+    delete "${sdlDirectory}.part", download
+}
+
+// To publish the app, sign it with your own key: keystore.properties has storeFile, storePassword, keyAlias and
+// keyPassword. Without it the debug key of this machine is used, which is fine for your own tablet.
+def keystore = new Properties()
+def keystoreFile = rootProject.file('keystore.properties')
+if (keystoreFile.exists()) {
+    keystoreFile.withInputStream { keystore.load(it) }
+}
+
+def assets = layout.buildDirectory.dir('generated/licenses').get().asFile
+
+android {
+    namespace = 'no.flaklyparecomp.flaklypa'
+    compileSdk = 35
+    ndkVersion = '28.2.13676358'
+    defaultConfig {
+        applicationId = 'no.flaklyparecomp.flaklypa'
+        minSdk = 21
+        targetSdk = 35
+        versionCode = numbers[1].toInteger() * 10000 + numbers[2].toInteger() * 100 + numbers[3].toInteger()
+        versionName = "${numbers[1]}.${numbers[2]}.${numbers[3]}"
+        ndk {
+            // Choose others with -Pabis=arm64-v8a, for example. x86_64 is for the emulator and Chromebooks.
+            abiFilters(*(findProperty('abis') ?: 'arm64-v8a,armeabi-v7a,x86_64').split(','))
+        }
+        externalNativeBuild {
+            cmake {
+                arguments "-DFETCHCONTENT_SOURCE_DIR_SDL3=${sdlDirectory}", "-DANDROID_ASSETS_DIR=${assets}",
+                    '-DANDROID_STL=c++_static'
+                targets 'flaklypa'
+            }
+        }
+    }
+    signingConfigs {
+        if (keystoreFile.exists()) {
+            release {
+                storeFile = rootProject.file(keystore['storeFile'])
+                storePassword = keystore['storePassword']
+                keyAlias = keystore['keyAlias']
+                keyPassword = keystore['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = keystoreFile.exists() ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = new File(source, 'CMakeLists.txt')
+            version = '3.31.6'
+        }
+    }
+    sourceSets.main {
+        java.srcDir new File(sdlDirectory, 'android-project/app/src/main/java')
+        it.assets.srcDir assets
+    }
+    lint {
+        checkReleaseBuilds = false
+    }
+}
+
+// CMake puts the licenses among the assets.
+tasks.configureEach { task ->
+    def match = task.name =~ /^merge(\w+)Assets$/
+    if (match.matches()) {
+        task.dependsOn(tasks.matching { it.name == "externalNativeBuild${match.group(1)}" })
+    }
+}

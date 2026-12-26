@@ -1,5 +1,6 @@
 #include "platform/keys.h"
 
+#include "platform/touch.h"
 #include "platform/windows.h"
 
 #define KEY_DOWN_MASK 0x8000
@@ -44,6 +45,7 @@ int KEYS_GetCode(SDL_Scancode scancode, SDL_Keycode key, SDL_Keymod modifiers)
     case SDL_SCANCODE_RCTRL:
         return VK_CONTROL;
     case SDL_SCANCODE_ESCAPE:
+    case SDL_SCANCODE_AC_BACK:
         return VK_ESCAPE;
     case SDL_SCANCODE_SPACE:
         return VK_SPACE;
@@ -82,6 +84,8 @@ short GetAsyncKeyState(int key)
     int count, i;
     const bool *pressed = SDL_GetKeyboardState(&count);
 
+    if (TOUCH_IsKeyDown(key))
+        return (short)KEY_DOWN_MASK;
     for (i = 0; i < count; i++) {
         if (pressed[i] && KEYS_GetCode(i, SDL_GetKeyFromScancode(i, SDL_KMOD_NONE, true), modifiers) == key)
             return (short)KEY_DOWN_MASK;

@@ -28,7 +28,11 @@ add_custom_command(OUTPUT ${icon}
     DEPENDS assets/icon.png cmake/EmbedFile.cmake)
 
 file(GLOB_RECURSE sources CONFIGURE_DEPENDS src/*.c src/*.h)
-add_executable(flaklypa WIN32 MACOSX_BUNDLE ${sources} ${fonts} ${icon})
+if(ANDROID)
+    add_library(flaklypa SHARED ${sources} ${fonts} ${icon})
+else()
+    add_executable(flaklypa WIN32 MACOSX_BUNDLE ${sources} ${fonts} ${icon})
+endif()
 set_target_properties(flaklypa PROPERTIES C_STANDARD 11 C_EXTENSIONS ON)
 target_include_directories(flaklypa PRIVATE src)
 target_include_directories(flaklypa SYSTEM PRIVATE third_party)
@@ -65,6 +69,9 @@ elseif(APPLE)
         MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
         MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
         MACOSX_BUNDLE_ICON_FILE icon.icns)
+elseif(ANDROID)
+    include(cmake/AndroidLicenses.cmake)
+    return()
 else()
     include(GNUInstallDirs)
     install(TARGETS flaklypa)

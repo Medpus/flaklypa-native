@@ -16,6 +16,34 @@ Spillfilene følger ikke med. Steam-utgaven støttes ikke.
 Programmet kjenner igjen utgaven. Neste gang holder det å velge «Spill».
 Du kan bytte utgave via «Spillfiler…». Hver utgave har egne lagrede spill.
 
+## Android-nettbrett
+
+Appen kjører på nettbrett med Android 5 eller nyere. Den inneholder ingen spillfiler, så du velger dem etter installasjonen.
+
+1. Kopier CD-filene eller et installert spill til nettbrettet, for eksempel med en USB-kabel.
+   Legg dem i en egen mappe. Android lar ingen app få tilgang til selve Nedlastinger.
+2. Installer APK-filen og åpne Flåklypa.
+3. Trykk på «Velg mappe» eller «Velg filer» og velg spillfilene. De kopieres inn i appen, så originalene kan slettes etterpå.
+
+Du peker og drar med fingeren. Et trykk med en finger til samtidig er høyre musetast, og tilbakeknappen er ESC.
+Spill som trenger tastatur, får knapper på skjermen. «SKJUL» tar dem bort. Du kan også koble til tastatur, mus eller håndkontroll.
+
+### Bygge APK-en
+
+Du trenger JDK 17 eller nyere og Android SDK med `platforms;android-35`, `build-tools;35.0.0`,
+`ndk;28.2.13676358` og `cmake;3.31.6`.
+
+```sh
+export JAVA_HOME=~/Android/jdk-17 ANDROID_HOME=~/Android/Sdk
+cd android
+./gradlew assembleRelease
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+`-Pabis=arm64-v8a` bygger bare for nyere nettbrett og går raskere.
+APK-en signeres med feilsøkingsnøkkelen på maskinen. Skal du dele den med andre, legger du din egen nøkkel i
+`android/keystore.properties` med `storeFile`, `storePassword`, `keyAlias` og `keyPassword`.
+
 Takk til Hawkling for arbeidet med å bevare spillet gjennom [Flåklypa Grand Prix Preservation Project](https://github.com/Hawkling/Flaklypa_Grand_Prix_2000-2002_Preservation_Project).
 
 ## Rettigheter og ansvar

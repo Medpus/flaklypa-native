@@ -12,6 +12,7 @@
 #include "gui/label.h"
 #include "gui/slider.h"
 #include "gui/tooltip.h"
+#include "platform/touch.h"
 
 #define SHADE_COLOR 0x402020
 #define COLOR_KEY 0xff00
@@ -117,6 +118,7 @@ void DIALOG_Open(Dialog *dialog, int x, int y, int z)
     Anim *backdrop;
 
     HANDLER_Post(EVENT_DIALOG_OPEN, 0, 0, 0, 0, 0, 0, 0);
+    TOUCH_SetDialog(1);
     backdrop = &dialog->backdrop;
     memset(backdrop, 0, sizeof(*backdrop));
     sprintf(backdrop->name, "../../common/dialogue/%s/backdrop", dialog->name);
@@ -143,6 +145,7 @@ void DIALOG_Close(Dialog *dialog)
     SCENE_SetViewport(NULL);
     DIALOG_HideShade();
     HANDLER_Post(EVENT_DIALOG_CLOSE, 0, 0, 0, 0, 0, 0, 0);
+    TOUCH_SetDialog(0);
 }
 
 void DIALOG_AddButton(Dialog *dialog, int id, int x, int y, char *normal, char *pressed, char *disabled,
