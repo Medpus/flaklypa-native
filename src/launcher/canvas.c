@@ -67,12 +67,112 @@ void CANVAS_Fill(float x, float y, float width, float height, SDL_Color color)
     SDL_FillSurfaceRect(surface, &rect, SDL_MapSurfaceRGB(surface, color.r, color.g, color.b));
 }
 
-void CANVAS_Frame(float x, float y, float width, float height, float thickness, SDL_Color color)
+static void canvas_Pixel(Uint32 *pixel, SDL_Color color, int alpha)
 {
-    CANVAS_Fill(x, y, width, thickness, color);
-    CANVAS_Fill(x, y + height - thickness, width, thickness, color);
-    CANVAS_Fill(x, y, thickness, height, color);
-    CANVAS_Fill(x + width - thickness, y, thickness, height, color);
+    int red = *pixel >> 16 & 0xff, green = *pixel >> 8 & 0xff, blue = *pixel & 0xff;
+
+    red += (color.r - red) * alpha / 255;
+    green += (color.g - green) * alpha / 255;
+    blue += (color.b - blue) * alpha / 255;
+    *pixel = (Uint32)(red << 16 | green << 8 | blue);
+}
+
+static void canvas_Edge(int x, int y, float coverage, SDL_Color color)
+{
+    Uint8 *row;
+
+    if (coverage <= 0 || x < 0 || x >= surface->w || y < 0 || y >= surface->h)
+        return;
+    row = (Uint8 *)surface->pixels + y * surface->pitch;
+    canvas_Pixel((Uint32 *)row + x, color, (int)(SDL_min(coverage, 1.0f) * 255));
+}
+
+void CANVAS_Box(float x, float y, float width, float height, float radius, SDL_Color color)
+{
+    int x1 = (int)SDL_roundf(left + x * scale);
+    int y1 = (int)SDL_roundf(top + y * scale);
+    int x2 = (int)SDL_roundf(left + (x + width) * scale);
+    int y2 = (int)SDL_roundf(top + (y + height) * scale);
+    int r = SDL_min((int)SDL_roundf(radius * scale), SDL_min(x2 - x1, y2 - y1) / 2);
+    Uint32 fill = SDL_MapSurfaceRGB(surface, color.r, color.g, color.b);
+    SDL_Rect rect = {x1, y1 + r, x2 - x1, y2 - y1 - 2 * r};
+    int i, j;
+
+    SDL_FillSurfaceRect(surface, &rect, fill);
+    rect.h = 1;
+    for (i = 0; i < r; i++) {
+        float dy = r - i - 0.5f;
+        float inset = r - SDL_sqrtf(r * r - dy * dy);
+        int skip = (int)SDL_ceilf(inset);
+
+        rect.x = x1 + skip;
+        rect.w = x2 - x1 - 2 * skip;
+        for (j = 0; j < 2; j++) {
+            rect.y = j ? y2 - 1 - i : y1 + i;
+            SDL_FillSurfaceRect(surface, &rect, fill);
+            canvas_Edge(rect.x - 1, rect.y, skip - inset, color);
+            canvas_Edge(rect.x + rect.w, rect.y, skip - inset, color);
+        }
+    }
+}
+
+/* The distance to the segment also gives the two caps their round edges. */
+void CANVAS_Line(float x, float y, float endX, float endY, float thickness, SDL_Color color)
+{
+    float dx = (endX - x) * scale, dy = (endY - y) * scale;
+    float length = dx * dx + dy * dy;
+    float edge = (thickness * scale + 1) / 2;
+    int i, j;
+
+    x = left + x * scale - 0.5f;
+    y = top + y * scale - 0.5f;
+    for (j = (int)(y + SDL_min(0, dy) - edge); j <= y + SDL_max(0, dy) + edge; j++) {
+        for (i = (int)(x + SDL_min(0, dx) - edge); i <= x + SDL_max(0, dx) + edge; i++) {
+            float t = length ? SDL_clamp(((i - x) * dx + (j - y) * dy) / length, 0, 1) : 0;
+            float u = i - x - t * dx, v = j - y - t * dy;
+
+            canvas_Edge(i, j, edge - SDL_sqrtf(u * u + v * v), color);
+        }
+    }
+}
+
+/* The reflection changes colour with the angle around the disc. */
+void CANVAS_DrawDisc(float x, float y)
+{
+    static const SDL_Color shades[] = {{135, 153, 174, 255}, {214, 226, 238, 255}, {244, 248, 249, 255},
+        {148, 181, 201, 255}, {137, 202, 191, 255}, {166, 186, 222, 255}, {242, 229, 240, 255}, {251, 239, 199, 255},
+        {200, 214, 222, 255}, {157, 174, 190, 255}, {198, 215, 219, 255}, {255, 255, 255, 255}, {186, 201, 216, 255}};
+    static const SDL_Color rim = {130, 147, 163, 255};
+    static const SDL_Color light = {237, 242, 246, 255};
+    static const SDL_Color white = {255, 255, 255, 255};
+    float cx = left + x * scale - 0.5f, cy = top + y * scale - 0.5f;
+    const int count = SDL_arraysize(shades);
+    float radius = 19 * scale;
+    int i, j;
+
+    CANVAS_Box(x - 21, y - 21, 42, 42, 21, rim);
+    CANVAS_Box(x - 20, y - 20, 40, 40, 20, light);
+    for (j = (int)(cy - radius); j <= cy + radius; j++) {
+        for (i = (int)(cx - radius); i <= cx + radius; i++) {
+            float dx = i - cx, dy = j - cy;
+            float angle = SDL_atan2f(dy, dx) * count / (2 * SDL_PI_F);
+            int index = (int)SDL_floorf(angle);
+            const SDL_Color *a = &shades[(index + count) % count];
+            const SDL_Color *b = &shades[(index + count + 1) % count];
+            SDL_Color color;
+
+            angle -= index;
+            color.r = (Uint8)(a->r + (b->r - a->r) * angle);
+            color.g = (Uint8)(a->g + (b->g - a->g) * angle);
+            color.b = (Uint8)(a->b + (b->b - a->b) * angle);
+            color.a = 255;
+            canvas_Edge(i, j, radius + 0.5f - SDL_sqrtf(dx * dx + dy * dy), color);
+        }
+    }
+    CANVAS_Box(x - 8, y - 8, 16, 16, 8, rim);
+    CANVAS_Box(x - 7, y - 7, 14, 14, 7, light);
+    CANVAS_Box(x - 4, y - 4, 8, 8, 4, rim);
+    CANVAS_Box(x - 3, y - 3, 6, 6, 3, white);
 }
 
 static float canvas_Measure(const char *text, size_t length, CanvasFont font, float size)
@@ -98,13 +198,7 @@ static void canvas_Blend(const FT_Bitmap *bitmap, int x, int y, SDL_Color color)
 
         for (column = SDL_max(0, -x); column < (int)bitmap->width && x + column < surface->w; column++) {
             Uint32 *target = (Uint32 *)pixel + x + column;
-            int alpha = bitmap->buffer[row * bitmap->pitch + column];
-            int red = *target >> 16 & 0xff, green = *target >> 8 & 0xff, blue = *target & 0xff;
-
-            red += (color.r - red) * alpha / 255;
-            green += (color.g - green) * alpha / 255;
-            blue += (color.b - blue) * alpha / 255;
-            *target = (Uint32)(red << 16 | green << 8 | blue);
+            canvas_Pixel(target, color, bitmap->buffer[row * bitmap->pitch + column]);
         }
     }
 }

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(flaklypa VERSION 1.0.0 LANGUAGES C)
+project(flaklypa VERSION 1.1.0 LANGUAGES C)
 
 if(MSVC)
     message(FATAL_ERROR "Visual Studio's compiler cannot build this. Use Clang or GCC, for example from MSYS2.")

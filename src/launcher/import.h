@@ -22,6 +22,7 @@ typedef struct {
     float progress;
     int hasFoundFiles;
     int missing[2];
+    int verified[2];
 
     /* A file that could not be read, and one that is damaged or belongs to another edition of the game */
     const GameFile *unreadable;

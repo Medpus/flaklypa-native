@@ -201,7 +201,9 @@ static int import_AddResult(Import *import, const GameFile *file, CopyResult res
     ImportStatus *status = &import->status;
 
     SDL_LockMutex(import->lock);
-    if (result < COPY_DONE)
+    if (result == COPY_DONE)
+        status->verified[GAMEFILES_GetDisc(file) - 1]++;
+    else if (result < COPY_DONE)
         status->missing[GAMEFILES_GetDisc(file) - 1]++;
     if (result == COPY_WRONG)
         status->wrong = file;
@@ -250,8 +252,10 @@ static int import_Check(Import *import)
             result = import_Transfer(import, stream, NULL, file);
             SDL_CloseIO(stream);
         }
-        if (result == COPY_CANCELLED)
-            return import_AddResult(import, file, result);
+        if (result == COPY_DONE || result == COPY_CANCELLED) {
+            if (!import_AddResult(import, file, result))
+                return 0;
+        }
         import->installed[i] = result;
     }
     return 1;
