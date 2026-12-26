@@ -198,10 +198,19 @@ static void sources_AddFile(Sources *sources, char path[PATH_SIZE])
     } else if (sources_IsArchive(name)) {
         SDL_strlcpy(sources->archive, name, sizeof(sources->archive));
     } else {
+        int i;
+
+        for (i = 0; i < GAMEFILES_count; i++) {
+            if (!SDL_strcasecmp(name, sources_GetName(GAMEFILES_list[i].path))) {
+                sources_GoUp(path);
+                if (sources_IsGameDirectory(sources_GetName(path)))
+                    sources_GoUp(path);
+                sources_AddSource(sources, path, NULL);
+                return;
+            }
+        }
         if (DISC_IsImageName(name))
             SDL_strlcpy(sources->brokenImage, name, sizeof(sources->brokenImage));
-        sources_GoUp(path);
-        sources_AddDirectory(sources, path);
     }
 }
 
