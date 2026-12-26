@@ -1,16 +1,21 @@
 # Flåklypa Grand Prix Gullutgave (2002)
 
-Spill det norske PC-spillet Flåklypa Grand Prix på Windows, Mac og Linux uten emulator.
-Du trenger begge CD-ene fra den norske gullutgaven og 1,1 GB ledig plass. Spillfilene følger ikke med.
+Dette er en dekompilering av det norske PC-spillet Flåklypa Grand Prix.
+Spillet kjører direkte på Windows, macOS og Linux uten emulator.
 
 ## [Last ned nyeste versjon](https://github.com/Medpus/flaklypa-native/releases/latest)
 
+Du trenger 1,1 GB ledig plass og begge CD-ene fra den norske gullutgaven. Spillfilene følger ikke med.
+
 1. Velg Windows, macOS eller Linux. Pakk ut filen og åpne Flåklypa.
-2. Velg «Les fra CD» for hver plate, eller dra begge ISO- eller BIN/CUE-filene inn i vinduet.
+2. Velg «Les fra CD» for hver plate, eller dra begge CD-filene (ISO, MDF eller BIN/CUE) inn i vinduet.
    Har du allerede installert spillet, bruker du «Velg mappe».
 3. Velg «Spill» og opprett en spiller. Du kan justere lyd og undertekster i hovedmenyen.
 
-Du trenger bare å lese inn spillfilene én gang. Den første CD-utgaven og Steam-utgaven kan ikke brukes.
+Du trenger bare å lese inn spillfilene én gang. Utgaven fra 2000 og Steam-utgaven kan ikke brukes.
+
+Takk til Hawkling for [Flåklypa Grand Prix Preservation Project](https://github.com/Hawkling/Flaklypa_Grand_Prix_2000-2002_Preservation_Project#tilgang-til-spillet).
+Der finner du arkivlenker til spillfilene. Velg «Gullutgave (2002)».
 
 ## Rettigheter og ansvar
 
