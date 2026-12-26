@@ -17,7 +17,7 @@ Har du ZIP eller 7z, åpner du arkivet med «Velg filer…». Sett av rundt 1,8 
 Neste gang starter spillet uten CD-ene.
 Utgaven fra 2000 og Steam-utgaven kan ikke brukes.
 
-Takk til Hawkling for arbeidet med å bevare spillet gjennom Flåklypa Grand Prix Preservation Project.
+Takk til Hawkling for arbeidet med å bevare spillet gjennom [Flåklypa Grand Prix Preservation Project](https://github.com/Hawkling/Flaklypa_Grand_Prix_2000-2002_Preservation_Project).
 
 ## Rettigheter og ansvar
 
