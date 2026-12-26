@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Flåklypa Grand Prix
+Comment=Spillet fra 2002
+Exec=flaklypa
+Icon=flaklypa
+Categories=Game;KidsGame;
+Terminal=false

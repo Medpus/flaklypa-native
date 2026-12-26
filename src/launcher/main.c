@@ -1,0 +1,208 @@
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#include "engine/game.h"
+#include "launcher/gamefiles.h"
+#include "launcher/import.h"
+#include "launcher/instance.h"
+#include "launcher/profiles.h"
+#include "launcher/startscreen.h"
+#include "platform/files.h"
+#include "platform/registry.h"
+#include "platform/window.h"
+#include "platform/windows.h"
+
+#define DIRECTORY_NAME "flaklypa"
+#define TITLE "Flåklypa Grand Prix"
+#define PATH_SIZE 4096
+#define TEXT_SIZE 1024
+#define SW_SHOWNORMAL 1
+#define POLL_DELAY 50
+
+typedef struct {
+    const char *user;
+    const char *game;
+    const char *scene;
+    const char *const *imports;
+    int importCount;
+} Options;
+
+static void main_SetDefaults(void)
+{
+    REGISTRY_SetText("Resource Path", FILES_GAME_DRIVE);
+    REGISTRY_SetText("Data Path", FILES_USER_DRIVE);
+    REGISTRY_SetNumber("Packed", 1);
+    REGISTRY_SetNumber("SysMem", 0);
+    REGISTRY_SetNumber("Windowed", 0);
+    REGISTRY_SetNumber("Swapsize max", 128000000);
+    REGISTRY_SetNumber("Swapfile max", 5000000);
+    REGISTRY_SetNumber("Sound Bits", 16);
+    REGISTRY_SetNumber("Sound Rate", 22050);
+    REGISTRY_SetNumber("Sound Volume", 0);
+    REGISTRY_SetNumber("Debug Dialogs", 0);
+    REGISTRY_SetNumber("Debug Log", 1);
+    REGISTRY_SetText("Log File", FILES_USER_DRIVE "\\log.txt");
+}
+
+static int main_ReadOptions(Options *options, int argc, char *argv[])
+{
+    int i;
+
+    SDL_memset(options, 0, sizeof(*options));
+    options->scene = "";
+    for (i = 1; i < argc; i++) {
+        if (!SDL_strcmp(argv[i], "--data") || !SDL_strcmp(argv[i], "--game")) {
+            const char **path = !SDL_strcmp(argv[i], "--data") ? &options->user : &options->game;
+
+            if (*path || i + 1 == argc || !*argv[i + 1] || !SDL_strncmp(argv[i + 1], "--", 2))
+                return 0;
+            *path = argv[++i];
+        } else if (!SDL_strcmp(argv[i], "--import")) {
+            if (options->game || *options->scene)
+                return 0;
+            options->imports = (const char *const *)&argv[i + 1];
+            options->importCount = argc - i - 1;
+            for (i++; i < argc; i++) {
+                if (!*argv[i] || !SDL_strncmp(argv[i], "--", 2))
+                    return 0;
+            }
+            return 1;
+        } else {
+            if (*options->scene || SDL_strlen(argv[i]) >= MAX_PATH || !GAME_FindScene(argv[i]))
+                return 0;
+            options->scene = argv[i];
+        }
+    }
+    return 1;
+}
+
+/* Imports the files without a window. */
+static int main_Import(const Options *options, const char *directory, const char *record)
+{
+    Import *import = IMPORT_Start(options->imports, options->importCount, directory, record);
+    ImportStatus status;
+    char text[TEXT_SIZE];
+
+    if (!import) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Kunne ikke starte importen. (%s)", SDL_GetError());
+        return 1;
+    }
+    do {
+        SDL_Delay(POLL_DELAY);
+        IMPORT_GetStatus(import, &status);
+    } while (status.state < IMPORT_DONE);
+    IMPORT_Close(import);
+    IMPORT_Describe(&status, directory, text, sizeof(text));
+    SDL_Log("%s", text);
+    return !IMPORT_IsReady(&status);
+}
+
+static int main_FindDirectories(const Options *options, char user[PATH_SIZE], char game[PATH_SIZE])
+{
+    static const char *const names[] = {"Profiles", "Layouts", "ScreenShot"};
+    char *standard = options->user ? NULL : SDL_GetPrefPath(NULL, DIRECTORY_NAME);
+    char path[PATH_SIZE];
+    int i;
+
+    if (!options->user && !standard)
+        return 0;
+    if (SDL_strlcpy(user, options->user ? options->user : standard, PATH_SIZE) >= PATH_SIZE - MAX_PATH
+        || (options->game && SDL_strlen(options->game) >= PATH_SIZE - MAX_PATH)) {
+        SDL_free(standard);
+        return SDL_SetError("Stien er for lang. Velg en mappe nærmere roten av disken.");
+    }
+    SDL_free(standard);
+    for (i = 0; i < (int)SDL_arraysize(names); i++) {
+        SDL_snprintf(path, sizeof(path), "%s/%s", user, names[i]);
+        if (!SDL_CreateDirectory(path))
+            return 0;
+    }
+    if (options->game)
+        SDL_strlcpy(game, options->game, PATH_SIZE);
+    else
+        SDL_snprintf(game, PATH_SIZE, "%s/game", user);
+    return 1;
+}
+
+static int main_Fail(const char *text, int dialog)
+{
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "%s", text);
+    if (dialog)
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, TITLE, text, NULL);
+    return 1;
+}
+
+static void main_Warn(const char *text)
+{
+    SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "%s", text);
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, TITLE, text, NULL);
+}
+
+static int main_CheckProfiles(const char *user)
+{
+    char directory[PATH_SIZE];
+    char text[TEXT_SIZE];
+
+    SDL_snprintf(directory, sizeof(directory), "%s/Profiles", user);
+    if (!PROFILES_Check(directory, text, sizeof(text)))
+        return main_Fail(text, 1);
+    if (*text)
+        main_Warn(text);
+    return 0;
+}
+
+static int main_Play(const Options *options, const char *user, const char *game, const char *record)
+{
+    char text[TEXT_SIZE];
+    int missing = options->game ? GAMEFILES_CountMissing(game, 0) : 0;
+
+    if (missing) {
+        SDL_snprintf(text, sizeof(text), "%d av spillfilene mangler i %s.", missing, game);
+        return main_Fail(text, 1);
+    }
+    if (!WINDOW_Open()) {
+        SDL_snprintf(text, sizeof(text), "Vinduet kunne ikke åpnes. (%s)", SDL_GetError());
+        return main_Fail(text, 1);
+    }
+    if (IMPORT_IsNeeded(game, record)) {
+        int ready = STARTSCREEN_Show(WINDOW_Get(), WINDOW_GetRenderer(), game, record, options->game != NULL);
+
+        if (ready < 0)
+            return main_Fail("Kunne ikke vise startvinduet.", 1);
+        if (!ready)
+            return 0;
+    }
+    if (main_CheckProfiles(user))
+        return 1;
+    FILES_SetDirectories(game, user);
+    main_SetDefaults();
+    return WinMain(NULL, NULL, (char *)options->scene, SW_SHOWNORMAL);
+}
+
+int main(int argc, char *argv[])
+{
+    Options options;
+    char user[PATH_SIZE];
+    char game[PATH_SIZE];
+    char record[PATH_SIZE];
+    char text[TEXT_SIZE];
+    int result;
+
+    if (!main_ReadOptions(&options, argc, argv))
+        return main_Fail("Bruk flaklypa [--data mappe] [--game mappe] [scene] eller "
+                         "flaklypa [--data mappe] --import [kilder ...]",
+            0);
+    if (!main_FindDirectories(&options, user, game)) {
+        SDL_snprintf(text, sizeof(text), "Mappa for spillet kunne ikke lages. (%s)", SDL_GetError());
+        return main_Fail(text, !options.imports);
+    }
+    if (!INSTANCE_Lock(user))
+        return main_Fail(SDL_GetError(), !options.imports);
+    SDL_snprintf(record, sizeof(record), "%s/checked.txt", user);
+    if (options.imports)
+        return main_Import(&options, game, record);
+    result = main_Play(&options, user, game, record);
+    WINDOW_Close();
+    SDL_Quit();
+    return result;
+}
