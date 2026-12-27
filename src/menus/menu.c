@@ -498,6 +498,11 @@ static void menu_ShowOptions(void)
     char languages[2 * LANGUAGE_CODE_SIZE + 8];
 
     GAME_Login(profiles[selectedProfile].name);
+    if (GAME_isOriginal) {
+        if (SOUNDDLG_Show(0, NULL, NULL) == SOUNDDLG_OK)
+            MUSIC_SaveSettings();
+        return;
+    }
     subtitles = SUBTITLE_IsEnabled();
     SUBTITLE_GetLanguage(subtitleLanguage);
     LANGUAGE_GetCode(code);

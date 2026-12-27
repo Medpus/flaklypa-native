@@ -277,7 +277,8 @@ static void wheelbarrow_Begin(intptr_t data)
     wheelbarrow_InitPies();
     wheelbarrow_ShowStart();
     MUSIC_Play("subgame18", 0);
-    SCENE_PlayAnim(&birds);
+    if (!GAME_isOriginal)
+        SCENE_PlayAnim(&birds);
     basketSize = BASKET_SIZE;
     if (TOURNAMENT_IsActive()) {
         TOURNAMENT_ShowPlayerReady();

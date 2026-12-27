@@ -35,6 +35,7 @@ struct Import {
     char **paths;
     int pathCount;
     Sources *sources;
+    const GameEdition *edition;
     CopyResult *installed;
     uint8_t *chunk;
     double progress;
@@ -48,14 +49,15 @@ struct Import {
 /* Losing read access does not change a file's modification time. */
 static const GameFile *import_MakeRecord(const char *directory, char record[SHA256_TEXT_SIZE])
 {
+    const GameEdition *edition = GAMEFILES_GetEdition(directory);
     char line[PATH_SIZE];
     uint8_t hash[SHA256_SIZE];
     Sha256 sha;
     int i;
 
     SHA256_Start(&sha);
-    for (i = 0; i < GAMEFILES_count; i++) {
-        const GameFile *file = &GAMEFILES_list[i];
+    for (i = 0; i < edition->count; i++) {
+        const GameFile *file = &edition->files[i];
         SDL_PathInfo info;
         SDL_IOStream *stream;
 
@@ -333,9 +335,9 @@ static int import_AddResult(Import *import, const GameFile *file, CopyResult res
 
     SDL_LockMutex(import->lock);
     if (result == COPY_DONE)
-        status->verified[GAMEFILES_GetDisc(file) - 1]++;
+        status->verified[GAMEFILES_GetDisc(import->edition, file) - 1]++;
     else if (result < COPY_DONE)
-        status->missing[GAMEFILES_GetDisc(file) - 1]++;
+        status->missing[GAMEFILES_GetDisc(import->edition, file) - 1]++;
     if (result == COPY_WRONG)
         status->wrong = file;
     else if (result == COPY_UNREADABLE)
@@ -365,11 +367,11 @@ static int import_Check(Import *import)
     int i;
 
     /* Each game file counts once, whether verified in place or copied from a CD. */
-    for (i = 0; i < GAMEFILES_count; i++)
-        total += GAMEFILES_list[i].size;
+    for (i = 0; i < import->edition->count; i++)
+        total += import->edition->files[i].size;
     import->progressPerByte = 1.0 / total;
-    for (i = 0; i < GAMEFILES_count; i++) {
-        const GameFile *file = &GAMEFILES_list[i];
+    for (i = 0; i < import->edition->count; i++) {
+        const GameFile *file = &import->edition->files[i];
         char path[PATH_SIZE];
         CopyResult result = COPY_UNREADABLE;
         SDL_IOStream *stream;
@@ -391,29 +393,42 @@ static int import_Check(Import *import)
     return 1;
 }
 
+static int import_IdentifyEntry(void *data, const PackedEntry *entry)
+{
+    if (entry->file)
+        SOURCES_Match(data, entry->file, entry->size);
+    return 1;
+}
+
+static void import_SetEdition(Import *import, const GameEdition *edition)
+{
+    import->edition = edition;
+    SDL_LockMutex(import->lock);
+    import->status.edition = edition;
+    SDL_UnlockMutex(import->lock);
+}
+
 static void import_FindSources(Import *import)
 {
+    const GameEdition *edition;
+    const char *path;
     int i;
 
     for (i = 0; i < import->pathCount; i++)
         SOURCES_Add(import->sources, import->paths[i]);
+    for (i = 0; (path = SOURCES_GetArchive(import->sources, i)) != NULL; i++) {
+        char problem[SOURCES_PROBLEM_SIZE] = {0};
+
+        PACKED_Visit(path, &import->isCancelled, import_IdentifyEntry, import->sources, problem, sizeof(problem));
+        if (SDL_GetAtomicInt(&import->isCancelled))
+            break;
+    }
+    edition = SOURCES_GetEdition(import->sources);
+    import_SetEdition(import, edition ? edition : GAMEFILES_GetEdition(import->directory));
     SDL_LockMutex(import->lock);
     import->status.hasFoundFiles = SOURCES_GetCount(import->sources) > 0;
     SDL_strlcpy(import->status.problem, SOURCES_GetProblem(import->sources), sizeof(import->status.problem));
     SDL_UnlockMutex(import->lock);
-}
-
-static int import_IsAvailable(const Import *import, const GameFile *file)
-{
-    SDL_IOStream *stream = NULL;
-    int i;
-
-    for (i = 0; i < SOURCES_GetCount(import->sources) && !stream; i++)
-        stream = SOURCES_Open(import->sources, i, file);
-    if (!stream)
-        return 0;
-    SDL_CloseIO(stream);
-    return 1;
 }
 
 typedef struct {
@@ -428,14 +443,25 @@ typedef struct {
     char problem[SOURCES_PROBLEM_SIZE];
 } Unpack;
 
+static const GameFile *import_GetEntry(const Import *import, const PackedEntry *entry)
+{
+    if (import->edition == &GAMEFILES_gold)
+        return entry->file;
+    return GAMEFILES_Find(import->edition, entry->file->path);
+}
+
 static int import_CountEntry(void *data, const PackedEntry *entry)
 {
     Unpack *unpack = data;
 
     if (entry->file) {
+        const GameFile *file = import_GetEntry(unpack->import, entry);
+
+        if (!file)
+            return 1;
         unpack->hasFiles = 1;
-        if (unpack->import->installed[entry->file - GAMEFILES_list] != COPY_DONE)
-            unpack->loose += entry->file->size;
+        if (unpack->import->installed[file - unpack->import->edition->files] != COPY_DONE)
+            unpack->loose += file->size;
     } else {
         unpack->largest = SDL_max(unpack->largest, entry->size);
         unpack->images += entry->size;
@@ -443,7 +469,7 @@ static int import_CountEntry(void *data, const PackedEntry *entry)
     }
     if (unpack->images + unpack->loose > MAX_UNPACK_SIZE || unpack->imageCount > MAX_IMAGES) {
         unpack->tooLarge = 1;
-        SDL_strlcpy(unpack->problem, "For mange filer. Velg bare de to CD-ene.", sizeof(unpack->problem));
+        SDL_strlcpy(unpack->problem, "For mange filer. Velg bare CD-filene til spillet.", sizeof(unpack->problem));
         return 0;
     }
     return 1;
@@ -453,7 +479,7 @@ static int import_CountEntry(void *data, const PackedEntry *entry)
 static int import_InstallEntry(Unpack *unpack, const GameFile *file, SDL_IOStream *stream, uint64_t size)
 {
     Import *import = unpack->import;
-    int i = (int)(file - GAMEFILES_list);
+    int i = (int)(file - import->edition->files);
     CopyResult result;
 
     unpack->hasFiles = 1;
@@ -469,9 +495,17 @@ static int import_ReadImage(Unpack *unpack, Disc *disc)
     Import *import = unpack->import;
     int i;
 
+    const GameEdition *edition = SOURCES_GetDiscEdition(disc);
+
+    if (edition && edition != import->edition) {
+        if (unpack->hasFiles || SOURCES_GetCount(import->sources) || import->status.verified[0]
+            || import->status.verified[1])
+            return 1;
+        import_SetEdition(import, edition);
+    }
     import_SetState(import, IMPORT_COPYING);
-    for (i = 0; i < GAMEFILES_count; i++) {
-        const GameFile *file = &GAMEFILES_list[i];
+    for (i = 0; i < import->edition->count; i++) {
+        const GameFile *file = &import->edition->files[i];
         SDL_IOStream *stream;
         int ok;
 
@@ -500,8 +534,11 @@ static int import_UnpackEntry(void *data, const PackedEntry *entry)
     CopyResult result;
     int ok = 0;
 
-    if (entry->file)
-        return import_InstallEntry(unpack, entry->file, entry->stream, entry->size);
+    if (entry->file) {
+        const GameFile *file = import_GetEntry(import, entry);
+
+        return !file || import_InstallEntry(unpack, file, entry->stream, entry->size);
+    }
     if (entry->size > unpack->largest || entry->size > unpack->images)
         return 0;
     unpack->images -= entry->size;
@@ -605,15 +642,15 @@ static int import_CopyMissing(Import *import)
     if (import->pathCount)
         SDL_RemovePath(unpack.temporary);
 #endif
-    for (i = 0; i < GAMEFILES_count; i++) {
-        const GameFile *file = &GAMEFILES_list[i];
+    for (i = 0; i < import->edition->count; i++) {
+        const GameFile *file = &import->edition->files[i];
 
         if (SDL_GetAtomicInt(&import->isCancelled))
             return 0;
         if (import->installed[i] != COPY_DONE) {
             files++;
             missing += file->size;
-            if (import_IsAvailable(import, file))
+            if (SOURCES_HasFile(import->sources, file))
                 direct += file->size;
         }
     }
@@ -623,8 +660,8 @@ static int import_CopyMissing(Import *import)
     left = missing;
     if (direct) {
         import_SetState(import, IMPORT_COPYING);
-        for (i = 0; i < GAMEFILES_count; i++) {
-            const GameFile *file = &GAMEFILES_list[i];
+        for (i = 0; i < import->edition->count; i++) {
+            const GameFile *file = &import->edition->files[i];
             CopyResult result;
 
             if (import->installed[i] == COPY_DONE)
@@ -645,9 +682,9 @@ static int import_CopyMissing(Import *import)
         if (!import_Unpack(&unpack, left))
             return 0;
     }
-    for (i = 0; i < GAMEFILES_count; i++) {
+    for (i = 0; i < import->edition->count; i++) {
         if (import->installed[i] < COPY_DONE)
-            import_AddResult(import, &GAMEFILES_list[i], import->installed[i]);
+            import_AddResult(import, &import->edition->files[i], import->installed[i]);
     }
     return 1;
 }
@@ -656,9 +693,9 @@ static int SDLCALL import_Run(void *data)
 {
     Import *import = data;
 
+    import_FindSources(import);
     if (!import_Check(import))
         return 0;
-    import_FindSources(import);
     if (!import_CopyMissing(import)) {
         if (SDL_GetAtomicInt(&import->isCancelled))
             import_SetState(import, IMPORT_CANCELLED);
@@ -743,7 +780,9 @@ static void import_DescribeMissing(const ImportStatus *status, char *text, size_
     int first = status->missing[0];
     int second = status->missing[1];
 
-    if (first && second)
+    if (status->edition == &GAMEFILES_original)
+        SDL_snprintf(text, size, "Det mangler %d %s fra utgaven fra 2000.", first, first == 1 ? "fil" : "filer");
+    else if (first && second)
         SDL_snprintf(text, size, "Det mangler fortsatt %d filer fra CD 1 og %d fra CD 2.", first, second);
     else
         SDL_snprintf(text, size, "CD %d er på plass. Nå mangler bare CD %d.", first ? 2 : 1, first ? 1 : 2);
@@ -774,8 +813,7 @@ void IMPORT_Describe(const ImportStatus *status, const char *directory, char *te
         SDL_snprintf(text, size, "%s kunne ikke leses. Sjekk lesetilgangen, CD-en eller diskavbildningen.",
             status->unreadable->path);
     else if (status->wrong)
-        SDL_snprintf(text, size,
-            "%s er skadet eller fra en annen utgave. Programmet trenger den norske gullutgaven fra 2002.",
+        SDL_snprintf(text, size, "%s er skadet eller fra en annen utgave. Velg en komplett kopi av spillet.",
             status->wrong->path);
     else if (*status->problem)
         SDL_strlcpy(text, status->problem, size);

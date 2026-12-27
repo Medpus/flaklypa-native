@@ -5,6 +5,7 @@
 
 extern Scene *GAME_scenes[];
 extern int GAME_sceneCount;
+extern int GAME_isOriginal;
 extern char GAME_sceneIndexKey[];
 extern char GAME_raceKey[];
 extern char GAME_letterSortKey[];

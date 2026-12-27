@@ -87,6 +87,11 @@ int DISC_IsImageName(const char *path)
     return DISC_IsDataName(path);
 }
 
+int DISC_IsInstallerLayout(const char *name, Uint64 size)
+{
+    return size < SECTOR_SIZE && !SDL_strcasecmp(name, "layout.bin");
+}
+
 /* A CUE file can point to an image with a different name. */
 static char *disc_ReadCue(const char *path, char text[SHEET_SIZE])
 {

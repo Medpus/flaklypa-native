@@ -59,6 +59,7 @@ static void sceneindex_DestroyButtons(void);
 static HotspotCursor *sceneindex_GetCursors(char *section);
 static const char *sceneindex_GetCursor(int type);
 static void sceneindex_GetNames(char *section);
+static void sceneindex_GetOriginalNames(void);
 static void sceneindex_End(void);
 static void sceneindex_ButtonClick(int hotspot, int x, int y);
 static void sceneindex_ShowTooltip(int hotspot);
@@ -75,6 +76,8 @@ Scene SCENEINDEX_scene = {SCENE_MENU, "sceneindex", "menu", "sceneindex:SCENENAM
 
 static const Rect titleRect = {210, 62, 588, 105};
 static const Point tabPositions[TABS] = {{40, 498}, {249, 498}, {457, 498}};
+static const SceneType originalTabTypes[] = {SCENE_STORY, SCENE_SUBGAME, SCENE_ACTIVITY};
+static char *originalTabNames[] = {"Historie", "Minispill", "Aktiviteter"};
 
 static Anim title;
 static Anim frame;
@@ -127,8 +130,8 @@ static void sceneindex_Begin(intptr_t data)
     CONFIG_SetUserString(GAME_sceneIndexKey, CHECK_VALUE);
     BUTTON_Create(HELP_BUTTON, 0, 0, "help_0", "help_1", 0, 0, 0, 0, BUTTON_TRANSPARENT);
     BUTTON_Create(EXIT_BUTTON, 728, 0, "exit_0", "exit_1", 0, 0, 0, 0, BUTTON_TRANSPARENT);
-    ini = INI_Load(SCENE_GetPath("scene.ini"));
-    tabCount = INI_GetSectionCount(ini);
+    ini = GAME_isOriginal ? NULL : INI_Load(SCENE_GetPath("scene.ini"));
+    tabCount = GAME_isOriginal ? LENGTH(originalTabTypes) : INI_GetSectionCount(ini);
     for (i = 0; i < tabCount; i++) {
         Point position;
         char *enabled;
@@ -137,12 +140,15 @@ static void sceneindex_Begin(intptr_t data)
 
         char *section = tabs[i];
 
-        INI_GetSectionName(ini, i, section);
+        if (GAME_isOriginal)
+            strcpy(section, selectedImages[i]);
+        else
+            INI_GetSectionName(ini, i, section);
         position.x = INI_GetInt(ini, section, "tabx", tabPositions[i].x);
         position.y = INI_GetInt(ini, section, "taby", tabPositions[i].y);
         enabled = INI_GetString(ini, section, "tabenabled", enabledImages[i]);
         selected = INI_GetString(ini, section, "tabselected", selectedImages[i]);
-        caption = LANGUAGE_GetText(section);
+        caption = GAME_isOriginal ? originalTabNames[i] : LANGUAGE_GetText(section);
         BUTTON_CreateRadio(TAB_GROUP, FIRST_TAB_BUTTON + i, position.x, position.y, enabled, selected, 0, 0, caption, 0,
             BUTTON_TRANSPARENT);
     }
@@ -190,8 +196,11 @@ static void sceneindex_ShowTab(int tab)
     CONFIG_GetUserHex(GAME_sceneIndexKey);
     currentTab = CLAMP(tab, 0, tabCount - 1);
     section = tabs[currentTab];
+    if (GAME_isOriginal)
+        sceneindex_GetOriginalNames();
+    else
+        sceneindex_GetNames(section);
     MOUSE_SetCursors(sceneindex_GetCursors(section));
-    sceneindex_GetNames(section);
     count = INI_GetInt(ini, section, "numscenes", SCENES);
     if (SCENE_IsAdded(&frame))
         SCENE_RemoveAnim(&frame);
@@ -203,7 +212,7 @@ static void sceneindex_ShowTab(int tab)
         frameY = INI_GetInt(ini, section, "framey", 0);
         SCENE_AddAnim(&frame, frameX, frameY, -1);
     }
-    showMedals = INI_GetInt(ini, section, "ismedals", 0);
+    showMedals = INI_GetInt(ini, section, "ismedals", GAME_isOriginal && currentTab == CURSOR_SUBGAME);
     if (showMedals) {
         for (i = 0; i < MEDALS; i++) {
             sprintf(key, "medal%d", i);
@@ -241,6 +250,8 @@ static void sceneindex_ShowTab(int tab)
             PROFILE_GetVisit(name, &visit);
             sprintf(stateKey, "state%d", i);
             visit.count = INI_GetInt(ini, section, stateKey, visit.count);
+            if (GAME_isOriginal && !strcmp(name, "intro"))
+                visit.count = 1;
             BUTTON_SetState(FIRST_SCENE_BUTTON + i, visit.count > 0 ? BUTTON_NORMAL : BUTTON_DISABLED);
             if (showMedals) {
                 HiscoreTable table;
@@ -285,7 +296,10 @@ static HotspotCursor *sceneindex_GetCursors(char *section)
         int type;
 
         sprintf(key, "cursor%d", i);
-        type = INI_GetInt(ini, section, key, -1);
+        if (GAME_isOriginal)
+            type = names[i] ? currentTab : -1;
+        else
+            type = INI_GetInt(ini, section, key, -1);
         if (type >= 0) {
             cursors[count].hotspot = FIRST_SCENE_BUTTON + i;
             cursors[count].cursor = sceneindex_GetCursor(type);
@@ -320,6 +334,25 @@ static void sceneindex_GetNames(char *section)
     for (i = 0; i < SCENES; i++) {
         sprintf(key, "name%d", i);
         names[i] = INI_GetString(ini, section, key, NULL);
+    }
+}
+
+static void sceneindex_GetOriginalNames(void)
+{
+    SceneType type = originalTabTypes[currentTab];
+    int count = 0;
+    int i;
+
+    memset(names, 0, sizeof(names));
+    for (i = 0; i < GAME_sceneCount && count < SCENES; i++) {
+        Scene *scene = GAME_scenes[i];
+
+        if (scene->type != type && !(type == SCENE_STORY && scene->type == SCENE_RACE))
+            continue;
+        /* The original index has no thumbnails for these scenes. */
+        if (!strcmp(scene->name, "town") || !strcmp(scene->name, "info"))
+            continue;
+        names[count++] = scene->name;
     }
 }
 

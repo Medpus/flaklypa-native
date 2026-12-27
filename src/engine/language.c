@@ -2,7 +2,9 @@
 
 #include <string.h>
 
+#include "engine/game.h"
 #include "engine/ini.h"
+#include "engine/norwegian.h"
 #include "engine/path.h"
 #include "engine/scene.h"
 
@@ -11,7 +13,8 @@ Ini *LANGUAGE_strings;
 
 void LANGUAGE_Load(void)
 {
-    LANGUAGE_strings = INI_Load(SCENE_GetPath("..\\common\\language.ini"));
+    LANGUAGE_strings =
+        GAME_isOriginal ? INI_FromString(norwegian) : INI_Load(SCENE_GetPath("..\\common\\language.ini"));
 }
 
 void LANGUAGE_Unload(void)

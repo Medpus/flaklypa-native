@@ -180,6 +180,9 @@ static const Point driverPoints[4] = {{507, 245}, {555, 245}, {610, 246}, {659, 
 
 static char *carSection = "cars";
 static char *trackSection = "tracks";
+static char *originalCars[] = {"tempo", "white", "red", "blue", "no5", "orange", "rapido", "bike", "truck", "redik"};
+static char *originalTracks[RACE_ORIGINAL_TRACKS] = {
+    "flaaklypa", "snow", "rally", "mountain", "downtown", "hokkenheim"};
 static Anim trackPicture = {" ", 1, 1, 1, 1, PICTURE_TRACK, 64, 67};
 static Anim car1Picture = {" ", 1, 1, 1, 1, PICTURE_CAR1, 64, 364};
 static Anim car2Picture = {" ", 1, 1, 1, 1, PICTURE_CAR2, 468, 364};
@@ -307,6 +310,36 @@ static int racemenu_GetCarValue(void)
     return stage * 2 + 2;
 }
 
+static char *racemenu_GetResource(char *section, int resource, char *fallback)
+{
+    char key[32];
+
+    if (GAME_isOriginal) {
+        if (section == trackSection)
+            return resource < LENGTH(originalTracks) ? originalTracks[resource] : fallback;
+        return resource < LENGTH(originalCars) ? originalCars[resource] : fallback;
+    }
+    sprintf(key, "resource%d", resource);
+    return INI_GetString(ini, section, key, fallback);
+}
+
+static char *racemenu_GetName(char *section, int resource, char *fallback)
+{
+    char key[32];
+    char *name;
+
+    if (GAME_isOriginal) {
+        if (section == trackSection)
+            return AWARDDLG_GetName(AWARD_TRACKS, resource);
+        if (resource > 0)
+            return AWARDDLG_GetName(AWARD_CARS, resource);
+        return LANGUAGE_GetText("racemenu:ILTEMPO");
+    }
+    sprintf(key, "name%d", resource);
+    name = INI_GetString(ini, section, key, NULL);
+    return name ? LANGUAGE_GetText(name) : fallback;
+}
+
 static void racemenu_ShowChoice(int resource, char *section, Anim *picture, Anim *label, int value)
 {
     char text[64];
@@ -321,8 +354,7 @@ static void racemenu_ShowChoice(int resource, char *section, Anim *picture, Anim
             playing = SCENE_IsPlaying(picture);
             SCENE_RemoveAnim(picture);
         }
-        sprintf(text, "resource%d", resource);
-        string = INI_GetString(ini, section, text, NULL);
+        string = racemenu_GetResource(section, resource, NULL);
         if (string) {
             strcpy(picture->name, string);
             SCENE_AddAnim(picture, -1, -1, 0);
@@ -332,10 +364,9 @@ static void racemenu_ShowChoice(int resource, char *section, Anim *picture, Anim
         }
     }
     if (label) {
-        sprintf(text, "name%d", resource);
-        string = INI_GetString(ini, section, text, NULL);
+        string = racemenu_GetName(section, resource, NULL);
         if (string) {
-            sprintf(text, LANGUAGE_GetText(string), value);
+            sprintf(text, string, value);
             LABEL_Print(label, &font, text, TEXT_ALIGN);
         }
     }
@@ -382,7 +413,7 @@ static void racemenu_Begin(intptr_t data)
     Settings settings;
 
     MUSIC_Play("theme", 0);
-    ini = INI_Load(SCENE_GetPath("race.ini"));
+    ini = GAME_isOriginal ? NULL : INI_Load(SCENE_GetPath("race.ini"));
     TOOLTIP_Begin(NULL);
     racemenu_LoadFonts();
     racemenu_CreateLabels();
@@ -513,13 +544,12 @@ static int racemenu_FindChoices(char *section, int defaultState, int *list, int 
         int state, level;
         int open = 0;
 
-        sprintf(key, "resource%d", i);
-        if (!INI_GetString(ini, section, key, NULL))
+        if (!racemenu_GetResource(section, i, NULL))
             break;
         sprintf(key, "state%d", i);
         state = INI_GetInt(ini, section, key, defaultState);
         sprintf(key, "level%d", i);
-        level = INI_GetInt(ini, section, key, 0);
+        level = INI_GetInt(ini, section, key, GAME_isOriginal ? i : 0);
         switch (state) {
         case STATE_OPEN:
             open = 1;
@@ -888,7 +918,6 @@ static void racemenu_Start(void)
 
 static void racemenu_BuildSetup(Settings *settings, RaceSetup *race)
 {
-    char key[32];
     char *names[RACE_MAX_CARS];
     int i;
 
@@ -899,8 +928,7 @@ static void racemenu_BuildSetup(Settings *settings, RaceSetup *race)
     race->mode = raceModes[settings->mode];
     if (race->mode == RACE_SPLIT_SCREEN && race->carCount < RACE_PLAYERS)
         race->carCount = RACE_PLAYERS;
-    sprintf(key, "resource%d", trackList[settings->track]);
-    INI_CopyString(ini, trackSection, key, race->track, "unknown");
+    strcpy(race->track, racemenu_GetResource(trackSection, trackList[settings->track], "unknown"));
     for (i = 0; i < RACE_MAX_CARS; i++)
         names[i] = race->cars[i];
     racemenu_PickCars(settings, names, race->carCount);
@@ -919,50 +947,28 @@ static int racemenu_GetRaceLevel(Settings *settings)
 
 static void racemenu_PickCars(Settings *settings, char **names, int count)
 {
-    int *own = &settings->cars[0];
-    int players = 1;
-    int mode;
+    int players = count > 1 && racemenu_HasSecondCar(raceModes[settings->mode]) ? 2 : 1;
+    int cars[SHUFFLED_CARS];
+    int shuffled[SHUFFLED_CARS];
+    int remaining = 0;
+    int i;
 
-    racemenu_GetCarName(carList[*own], names[0]);
-    mode = raceModes[settings->mode];
-    if (count > 1 && racemenu_HasSecondCar(mode)) {
-        racemenu_GetCarName(carList[settings->cars[1]], names[1]);
-        players = 2;
+    for (i = 0; i < players; i++)
+        racemenu_GetCarName(carList[settings->cars[i]], names[i]);
+
+    /* Only the first seven cars can be opponents. Players can also pick the special vehicles. */
+    for (i = 0; i < SHUFFLED_CARS; i++) {
+        if (i != carList[settings->cars[0]] && (players == 1 || i != carList[settings->cars[1]]))
+            cars[remaining++] = i;
     }
-    {
-        int cars[SHUFFLED_CARS] = {0};
-        int shuffled[SHUFFLED_CARS];
-        int remaining;
-        int i;
-
-        for (i = 0; i < SHUFFLED_CARS; i++)
-            cars[i] = i;
-        remaining = SHUFFLED_CARS;
-        switch (players) {
-        case 2:
-            remaining = ARRAY_Remove(cars, remaining, sizeof(cars[0]),
-                ARRAY_Find(cars, remaining, sizeof(cars[0]), &settings->cars[1]));
-        case 1: {
-            int index = ARRAY_Find(cars, remaining, sizeof(cars[0]), own);
-
-            /* With the same car picked twice it is not found, and the first one left goes instead */
-            if (remaining >= 0)
-                remaining = ARRAY_Remove(cars, remaining, sizeof(cars[0]), MAX(index, 0));
-            break;
-        }
-        }
-        RANDOM_Shuffle(shuffled, cars, remaining);
-        for (i = players; i < count; i++)
-            racemenu_GetCarName(carList[shuffled[i - players]], names[i]);
-    }
+    RANDOM_Shuffle(shuffled, cars, remaining);
+    for (i = players; i < count; i++)
+        racemenu_GetCarName(shuffled[i - players], names[i]);
 }
 
 static void racemenu_GetCarName(int resource, char *name)
 {
-    char key[32];
-
-    sprintf(key, "resource%d", resource);
-    INI_CopyString(ini, carSection, key, name, "unknown");
+    strcpy(name, racemenu_GetResource(carSection, resource, "unknown"));
 }
 
 static void racemenu_ShowHiscores(int button)
@@ -975,11 +981,10 @@ static void racemenu_ShowHiscores(int button)
     int level;
 
     racemenu_GetSettings(&settings);
-    sprintf(title, "name%d", trackList[settings.track]);
-    name = INI_GetString(ini, trackSection, title, "unknown");
+    name = racemenu_GetName(trackSection, trackList[settings.track], "unknown");
     switch (button) {
     case BUTTON_RACE_TIMES:
-        sprintf(title, LANGUAGE_GetText("racemenu:HISCORE_RACETIME"), LANGUAGE_GetText(name), lapCounts[settings.laps]);
+        sprintf(title, LANGUAGE_GetText("racemenu:HISCORE_RACETIME"), name, lapCounts[settings.laps]);
         level = racemenu_GetRaceLevel(&settings);
         if (newTimes && newTrack == trackList[settings.track] && newLaps == lapCounts[settings.laps]) {
             entry = &raceEntry;
@@ -987,7 +992,7 @@ static void racemenu_ShowHiscores(int button)
         }
         break;
     case BUTTON_LAP_TIMES:
-        sprintf(title, LANGUAGE_GetText("racemenu:HISCORE_LAPTIME"), LANGUAGE_GetText(name));
+        sprintf(title, LANGUAGE_GetText("racemenu:HISCORE_LAPTIME"), name);
         level = racemenu_GetLapLevel(&settings);
         if (newTimes && newTrack == trackList[settings.track]) {
             entry = &lapEntry;

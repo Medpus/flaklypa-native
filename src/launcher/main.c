@@ -103,12 +103,23 @@ static int main_Import(const Options *options, const char *directory, const char
     return !IMPORT_IsReady(&status);
 }
 
-static int main_FindDirectories(const Options *options, char user[PATH_SIZE], char game[PATH_SIZE])
+static int main_CreateUserDirectories(const char *user)
 {
     static const char *const names[] = {"Profiles", "Layouts", "ScreenShot"};
-    char *standard = options->user ? NULL : SDL_GetPrefPath(NULL, DIRECTORY_NAME);
     char path[PATH_SIZE];
     int i;
+
+    for (i = 0; i < (int)SDL_arraysize(names); i++) {
+        SDL_snprintf(path, sizeof(path), "%s/%s", user, names[i]);
+        if (!SDL_CreateDirectory(path))
+            return 0;
+    }
+    return 1;
+}
+
+static int main_FindDirectories(const Options *options, char user[PATH_SIZE], char game[PATH_SIZE])
+{
+    char *standard = options->user ? NULL : SDL_GetPrefPath(NULL, DIRECTORY_NAME);
 
     if (!options->user && !standard)
         return 0;
@@ -118,11 +129,8 @@ static int main_FindDirectories(const Options *options, char user[PATH_SIZE], ch
         return SDL_SetError("Stien er for lang. Velg en mappe nærmere roten av disken.");
     }
     SDL_free(standard);
-    for (i = 0; i < (int)SDL_arraysize(names); i++) {
-        SDL_snprintf(path, sizeof(path), "%s/%s", user, names[i]);
-        if (!SDL_CreateDirectory(path))
-            return 0;
-    }
+    if (!main_CreateUserDirectories(user))
+        return 0;
     if (options->game)
         SDL_strlcpy(game, options->game, PATH_SIZE);
     else
@@ -157,11 +165,28 @@ static int main_CheckProfiles(const char *user)
     return 0;
 }
 
+/* Scores and visits must only count activities present in this edition. */
+static void main_SelectScenes(const GameEdition *edition)
+{
+    int i;
+    int count = 0;
+
+    for (i = 0; i < GAME_sceneCount; i++) {
+        char path[GAMEFILES_PATH_SIZE];
+
+        SDL_snprintf(path, sizeof(path), "Data/%s.bin", GAME_scenes[i]->name);
+        if (GAMEFILES_Find(edition, path))
+            GAME_scenes[count++] = GAME_scenes[i];
+    }
+    GAME_sceneCount = count;
+}
+
 static int main_Play(const Options *options, const char *user, const char *game, const char *record, Replacement *files)
 {
     char text[TEXT_SIZE];
+    char profileRoot[PATH_SIZE];
     int ready;
-    int missing = options->game ? GAMEFILES_CountMissing(game, 0) : 0;
+    int missing = options->game ? GAMEFILES_CountMissing(GAMEFILES_GetEdition(game), game, 0) : 0;
 
     if (missing) {
         SDL_snprintf(text, sizeof(text), "%d av spillfilene mangler i %s.", missing, game);
@@ -176,6 +201,16 @@ static int main_Play(const Options *options, const char *user, const char *game,
         return main_Fail("Kunne ikke vise startvinduet.", 1);
     if (!ready)
         return 0;
+    if (GAMEFILES_GetEdition(game) == &GAMEFILES_original) {
+        GAME_isOriginal = 1;
+        main_SelectScenes(&GAMEFILES_original);
+        if (*options->scene && !GAME_FindScene((char *)options->scene))
+            return main_Fail("Denne aktiviteten er ikke med i utgaven fra 2000.", 1);
+        SDL_snprintf(profileRoot, sizeof(profileRoot), "%s/2000", user);
+        if (!main_CreateUserDirectories(profileRoot))
+            return main_Fail(SDL_GetError(), 1);
+        user = profileRoot;
+    }
     if (main_CheckProfiles(user))
         return 1;
     FILES_SetDirectories(game, user);

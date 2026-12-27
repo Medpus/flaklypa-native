@@ -15,6 +15,8 @@ static int packed_Open(struct archive *archive, const char *path)
 {
     archive_read_support_format_zip_seekable(archive);
     archive_read_support_format_7zip(archive);
+    archive_read_support_format_rar(archive);
+    archive_read_support_format_rar5(archive);
 #ifdef _WIN32
     {
         wchar_t *wide = (wchar_t *)SDL_iconv_string("UTF-16LE", "UTF-8", path, SDL_strlen(path) + 1);
@@ -96,7 +98,9 @@ static int packed_GetEntry(struct archive_entry *header, PackedEntry *entry, cha
     entry->size = archive_entry_size(header);
     entry->name = packed_Name(path);
     entry->file = packed_FindFile(path);
-    return entry->file || (entry->size <= MAX_IMAGE_SIZE && DISC_IsDataName(entry->name));
+    return entry->file
+        || (entry->size <= MAX_IMAGE_SIZE && DISC_IsDataName(entry->name)
+            && !DISC_IsInstallerLayout(entry->name, entry->size));
 }
 
 void PACKED_Visit(const char *path, SDL_AtomicInt *isCancelled, PackedVisitor visit, void *data, char *problem,
@@ -148,7 +152,7 @@ void PACKED_Visit(const char *path, SDL_AtomicInt *isCancelled, PackedVisitor vi
         else if (result != ARCHIVE_EOF)
             SDL_snprintf(problem, size, "Kunne ikke pakke ut %s. Sjekk at filen er komplett.", name);
         else if (!found)
-            SDL_snprintf(problem, size, "Fant ingen spillfiler i %s. Velg den norske gullutgaven fra 2002.", name);
+            SDL_snprintf(problem, size, "Fant ingen spillfiler i %s. Velg norsk utgave fra 2000 eller 2002.", name);
     }
     if (entry.stream)
         SDL_CloseIO(entry.stream);

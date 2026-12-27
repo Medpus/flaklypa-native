@@ -44,6 +44,7 @@ char GAME_animSeqKey[KEY_SIZE];
 char GAME_unusedKey[KEY_SIZE];
 char GAME_sceneIndexKey[KEY_SIZE];
 char GAME_mountainKey[KEY_SIZE];
+int GAME_isOriginal;
 
 static int pauseCount = 1;
 static int swapSize = 128000000;
@@ -524,6 +525,8 @@ static Package *game_OpenPackage(char *name)
     int unpacked = !PATH_IsPacked();
     int i, count;
 
+    if (GAME_isOriginal)
+        return PACKAGE_Open(NULL, PATH_resources, name, unpacked);
     LANGUAGE_GetCode(code);
     for (i = PATH_GetUpdateCount(); i > 0; i--) {
         sprintf(path, "%s%d\\%s", PATH_languages, i, PATH_language);

@@ -514,7 +514,21 @@ static void fence_Begin(intptr_t data)
     markerTimer = NULL;
     showLetters = 0;
     dragged = NO_DRAG;
-    instruments = INI_Load(SCENE_GetPath("instrument.ini"));
+    if (GAME_isOriginal) {
+        instruments = INI_FromString("[instrument]\n"
+                                     "resource0=piano\nname0=Piano\n"
+                                     "resource1=glockenspiel\nname1=Klokkespill\n"
+                                     "resource2=guitar\nname2=Gitar\n"
+                                     "resource3=musicbox\nname3=Spilled\xe5se\n"
+                                     "resource4=tubular bells\nname4=R\xf8rklokker\n"
+                                     "resource5=organ\nname5=Orgel\n"
+                                     "resource6=acordian\nname6=Trekkspill\n"
+                                     "resource7=boing\nname7=Sprett\n"
+                                     "resource8=pizz\nname8=Pizzicato\n"
+                                     "resource9=ludvig\nname9=Ludvig\n");
+    } else {
+        instruments = INI_Load(SCENE_GetPath("instrument.ini"));
+    }
     fence_InitNotes();
     jitter = VERTICAL_JITTER;
     fence_LoadInstrument(0);

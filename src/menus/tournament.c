@@ -317,19 +317,26 @@ static void tournament_Begin(intptr_t data)
 
 static void tournament_LoadLists(void)
 {
-    Ini *ini = INI_Load(SCENE_GetPath("subgame.ini"));
+    Ini *ini = GAME_isOriginal ? NULL : INI_Load(SCENE_GetPath("subgame.ini"));
+    int limit = GAME_isOriginal ? GAME_sceneCount : MAX_SUBGAMES;
     Visit visit;
     Point size;
     int i;
 
     subgameCount = 0;
-    for (i = 0; i < MAX_SUBGAMES; i++) {
+    for (i = 0; i < limit && subgameCount < MAX_SUBGAMES; i++) {
         Subgame *game = &subgames[subgameCount];
+        char *name = "";
         char key[32];
         char title[32];
 
+        if (GAME_isOriginal) {
+            if (GAME_scenes[i]->type != SCENE_SUBGAME)
+                continue;
+            name = GAME_scenes[i]->name;
+        }
         sprintf(key, "game%d", i);
-        INI_CopyString(ini, "subgame", key, game->name, "");
+        INI_CopyString(ini, "subgame", key, game->name, name);
         if (!game->name[0])
             break;
         sprintf(key, "version%d", i);

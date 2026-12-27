@@ -14,6 +14,7 @@ typedef struct {
 } Ini;
 
 Ini *INI_Load(char *path);
+Ini *INI_FromString(const char *text);
 void INI_Free(Ini *ini);
 int INI_SetSection(Ini *ini, char *name);
 char *INI_GetString(Ini *ini, char *section, char *key, char *fallback);

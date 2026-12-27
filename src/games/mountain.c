@@ -487,6 +487,7 @@ static int inMenu = 1;
 static float scoreFactors[DIFFICULTIES] = {0.75f, 1.0f, 1.25f};
 static char mapNames[DIFFICULTIES][MAP_NAME_SIZE] = {"dritenkelt2", "middels2", "new_level10"};
 static Anim startInterface = {"Start interface", 0, 1, 1, 0, 0, 200, 162, 1};
+static Anim originalStartInterface = {"nonepressed", 0, 1, 1, 0, 0, 200, 200, 1};
 static Anim panel = {"interface", 0, 1};
 static Anim lifeIcons[LIVES] = {
     {"solanhead", 0, 1, 1, 0, 0, 240, 26},
@@ -619,7 +620,7 @@ static void mountain_Pause(void)
             SOUND_Stop(rider->groundSound);
             pausedSounds |= PAUSED_GROUND_SOUND;
         }
-        if (SOUND_IsPlaying(rider->airSound)) {
+        if (rider->airSound && SOUND_IsPlaying(rider->airSound)) {
             SOUND_Stop(rider->airSound);
             pausedSounds |= PAUSED_AIR_SOUND;
         }
@@ -635,7 +636,7 @@ static void mountain_Resume(void)
             SCENE_PlaySound(rider->rollSound, 1);
         if (pausedSounds & PAUSED_GROUND_SOUND)
             SCENE_PlaySound(rider->groundSound, 1);
-        if (pausedSounds & PAUSED_AIR_SOUND)
+        if (rider->airSound && (pausedSounds & PAUSED_AIR_SOUND))
             SCENE_PlaySound(rider->airSound, 1);
     }
 }
@@ -905,7 +906,7 @@ static void mountain_Begin(intptr_t data)
     int i;
 
     mountain_SetupScreen();
-    maps = INI_Load(SCENE_GetPath("maps.ini"));
+    maps = GAME_isOriginal ? NULL : INI_Load(SCENE_GetPath("maps.ini"));
     unused = 0;
     (void)unused;
     BITFONT_Load(&font, "Amerigo BT_10_");
@@ -950,6 +951,8 @@ static void mountain_Begin(intptr_t data)
     if (TOURNAMENT_IsActive()) {
         TOURNAMENT_ShowPlayerReady();
         TOURNAMENT_GetPlayer(NULL, &difficulty);
+        if (GAME_isOriginal)
+            mountain_SelectLevel();
         mountain_StartLevel();
     } else {
         mountain_ShowMenu();
@@ -969,9 +972,10 @@ static void mountain_StartLevel(void)
     char levelName[MAX_PATH];
     int i;
     char itemName[MAX_PATH];
+    char *section;
 
     GAME_SetInProgress(1);
-    if (TOURNAMENT_IsActive()) {
+    if (TOURNAMENT_IsActive() && maps) {
         int count = INI_GetSectionCount(maps);
 
         TOURNAMENT_GetCurrentGame(NULL, &i);
@@ -980,12 +984,13 @@ static void mountain_StartLevel(void)
         loadedLevel = -1;
         mountain_SelectLevel();
     }
+    section = maps ? maps->section : NULL;
     if (loadedLevel != levelIndex) {
         if (level)
             mountain_FreeLevel();
         if (player)
             mountain_FreeRider();
-        soundMode = INI_GetInt(maps, maps->section, "soundmode", 0);
+        soundMode = INI_GetInt(maps, section, "soundmode", 0);
         player = mountain_CreateRider("player");
         rider = player;
         strcpy(levelName, PATH_Format("%s/mountain/maps/%s.l", PATH_resources, mapNames[difficulty]));
@@ -996,7 +1001,7 @@ static void mountain_StartLevel(void)
         mountain_ConvertColors(FORMAT_RGB565);
         loadedLevel = levelIndex;
         SCENE_RemoveAnim(&panel);
-        INI_CopyString(maps, maps->section, "interface", panel.name, "interface");
+        INI_CopyString(maps, section, "interface", panel.name, "interface");
         SCENE_AddAnim(&panel, -1, -1, 0);
     } else {
         mountain_ReloadMap();
@@ -1037,6 +1042,8 @@ static void mountain_StartLevel(void)
     LABEL_Destroy(&startLabel);
     if (SCENE_IsAdded(&startInterface))
         SCENE_RemoveAnim(&startInterface);
+    if (SCENE_IsAdded(&originalStartInterface))
+        SCENE_RemoveAnim(&originalStartInterface);
     MOUSE_SetMode(CURSOR_MODE_IDLE);
     mountain_StartRun();
 }
@@ -1044,19 +1051,22 @@ static void mountain_StartLevel(void)
 static void mountain_SelectLevel(void)
 {
     char key[260];
-    int index = levelIndex;
+    char *section = NULL;
 
-    INI_GetSectionName(maps, index, key);
-    INI_SetSection(maps, key);
-    if (!TOURNAMENT_IsActive())
-        LABEL_Print(&titleLabel, &font, LANGUAGE_GetText(key), ALIGN_CENTER | ALIGN_MIDDLE);
-    INI_CopyString(maps, maps->section, "easy", mapNames[0], "dritenkelt2");
-    INI_CopyString(maps, maps->section, "medium", mapNames[1], "middels2");
-    INI_CopyString(maps, maps->section, "hard", mapNames[2], "new_level10");
-    INI_CopyString(maps, maps->section, "fff", lineFileName, "new_level10");
-    INI_CopyString(maps, maps->section, "eff", itemFileName, "new_level10");
-    INI_CopyString(maps, maps->section, "postwalk", walkName, "gustav_walk");
-    INI_CopyString(maps, maps->section, "postcrash", crashName, "gustav_fall");
+    if (maps) {
+        INI_GetSectionName(maps, levelIndex, key);
+        INI_SetSection(maps, key);
+        section = maps->section;
+        if (!TOURNAMENT_IsActive())
+            LABEL_Print(&titleLabel, &font, LANGUAGE_GetText(key), ALIGN_CENTER | ALIGN_MIDDLE);
+    }
+    INI_CopyString(maps, section, "easy", mapNames[0], "dritenkelt2");
+    INI_CopyString(maps, section, "medium", mapNames[1], "middels2");
+    INI_CopyString(maps, section, "hard", mapNames[2], "new_level10");
+    INI_CopyString(maps, section, "fff", lineFileName, "new_level10");
+    INI_CopyString(maps, section, "eff", itemFileName, "new_level10");
+    INI_CopyString(maps, section, "postwalk", walkName, "gustav_walk");
+    INI_CopyString(maps, section, "postcrash", crashName, "gustav_fall");
 }
 
 static void mountain_ClearSoundCopies(void)
@@ -1731,26 +1741,27 @@ static Rider *mountain_CreateRider(char *unused)
 {
     Rider *racer;
     char name[256];
+    char *section = maps ? maps->section : NULL;
 
     racer = malloc(sizeof(Rider));
     memset(racer, 0, sizeof(Rider));
     racer->mass = 50.0f;
     racer->surface = DRAW_CreateSurface(TEXTURE_WIDTH, TEXTURE_HEIGHT);
-    INI_CopyString(maps, maps->section, "cycle", name, "cycle");
+    INI_CopyString(maps, section, "cycle", name, "cycle");
     racer->cyclePlayer = PLAYER_CreateDirect(PATH_Format("%s/mountain/animation/%s.smk", PATH_resources, name), 1);
-    INI_CopyString(maps, maps->section, "jump", name, "jumpup");
+    INI_CopyString(maps, section, "jump", name, "jumpup");
     racer->jumpPlayer = PLAYER_CreateDirect(PATH_Format("%s/mountain/animation/%s.smk", PATH_resources, name), 1);
-    INI_CopyString(maps, maps->section, "inair", name, "inair_cycle");
+    INI_CopyString(maps, section, "inair", name, "inair_cycle");
     racer->inAirPlayer = PLAYER_CreateDirect(PATH_Format("%s/mountain/animation/%s.smk", PATH_resources, name), 1);
-    INI_CopyString(maps, maps->section, "land", name, "jumpdown");
+    INI_CopyString(maps, section, "land", name, "jumpdown");
     racer->landPlayer = PLAYER_CreateDirect(PATH_Format("%s/mountain/animation/%s.smk", PATH_resources, name), 1);
-    INI_CopyString(maps, maps->section, "crash2", name, "crashforward");
+    INI_CopyString(maps, section, "crash2", name, "crashforward");
     racer->crashForwardPlayer =
         PLAYER_CreateDirect(PATH_Format("%s/mountain/animation/%s.smk", PATH_resources, name), 1);
-    INI_CopyString(maps, maps->section, "crash1", name, "crashbackward");
+    INI_CopyString(maps, section, "crash1", name, "crashbackward");
     racer->crashBackwardPlayer =
         PLAYER_CreateDirect(PATH_Format("%s/mountain/animation/%s.smk", PATH_resources, name), 1);
-    INI_CopyString(maps, maps->section, "duck", name, "downcycle");
+    INI_CopyString(maps, section, "duck", name, "downcycle");
     racer->duckPlayer = PLAYER_CreateDirect(PATH_Format("%s/mountain/animation/%s.smk", PATH_resources, name), 1);
     PLAYER_StartDirect(racer->cyclePlayer);
     PLAYER_GetSize(racer->cyclePlayer, &racer->width, &racer->height);
@@ -1763,11 +1774,12 @@ static Rider *mountain_CreateRider(char *unused)
     racer->texture.halfWidth = (float)racer->width / 2.0f;
     racer->texture.halfHeight = (float)(racer->height - FRAME_TRIM) / 2.0f;
     racer->rollSound = SCENE_LoadSound("bloop5");
-    INI_CopyString(maps, maps->section, "jumpsound", name, "jump1");
+    INI_CopyString(maps, section, "jumpsound", name, "jump1");
     racer->jumpSound = SCENE_LoadSound(name);
-    racer->airSound = SCENE_LoadSound("during jump");
+    if (!GAME_isOriginal)
+        racer->airSound = SCENE_LoadSound("during jump");
     if (soundMode == 1) {
-        INI_CopyString(maps, maps->section, "groundsound", name, "bloop5");
+        INI_CopyString(maps, section, "groundsound", name, "bloop5");
         racer->groundSound = SCENE_LoadSound(name);
     } else {
         racer->groundSound = NULL;
@@ -1830,7 +1842,8 @@ static void mountain_FreeRider(void)
         return;
     WINDRAW_DestroySurface(rider->surface);
     SOUND_Destroy(rider->rollSound);
-    SOUND_Destroy(rider->airSound);
+    if (rider->airSound)
+        SOUND_Destroy(rider->airSound);
     if (rider->groundSound)
         SOUND_Destroy(rider->groundSound);
     SOUND_Destroy(rider->jumpSound);
@@ -1896,21 +1909,24 @@ static void mountain_ShowMenu(void)
 {
     inMenu = 1;
     SCENE_SetBackdrop(backdrop);
-    SCENE_AddAnim(&startInterface, -1, -1, 1);
+    SCENE_AddAnim(GAME_isOriginal ? &originalStartInterface : &startInterface, -1, -1, 1);
     BUTTON_SetZ(2);
     BUTTON_Create(BUTTON_START, 284, 258, "strbtnoff", "strbtnon", NULL, NULL, NULL, NULL, 0);
     BUTTON_CreateRadio(1, BUTTON_EASY, 228, 222, "levelnonchk", "levelcheck", NULL, NULL, NULL, NULL, 0);
     BUTTON_CreateRadio(1, BUTTON_MEDIUM, 305, 222, "levelnonchk", "levelcheck", NULL, NULL, NULL, NULL, 0);
     BUTTON_CreateRadio(1, BUTTON_HARD, 378, 222, "levelnonchk", "levelcheck", NULL, NULL, NULL, NULL, 0);
     BUTTON_SetGroupState(1, BUTTON_NORMAL);
-    BUTTON_Create(BUTTON_PREVIOUS_LEVEL, 210, 176, "down_0", "down_1", NULL, NULL, NULL, NULL, 0);
-    BUTTON_Create(BUTTON_NEXT_LEVEL, 405, 176, "up_0", "up_1", NULL, NULL, NULL, NULL, 0);
+    if (!GAME_isOriginal) {
+        BUTTON_Create(BUTTON_PREVIOUS_LEVEL, 210, 176, "down_0", "down_1", NULL, NULL, NULL, NULL, 0);
+        BUTTON_Create(BUTTON_NEXT_LEVEL, 405, 176, "up_0", "up_1", NULL, NULL, NULL, NULL, 0);
+    }
     BUTTON_SetState(difficulty + BUTTON_EASY, BUTTON_PRESSED);
     LABEL_Create(&easyLabel, 207, 205, 67, 15, 3);
     LABEL_Create(&mediumLabel, 284, 205, 67, 15, 3);
     LABEL_Create(&hardLabel, 358, 205, 67, 15, 3);
     LABEL_Create(&startLabel, 291, 263, 51, 18, 3);
-    LABEL_Create(&titleLabel, 228, 173, 176, 20, 3);
+    if (!GAME_isOriginal)
+        LABEL_Create(&titleLabel, 228, 173, 176, 20, 3);
     LABEL_Print(&easyLabel, &font, LANGUAGE_GetText("mountain:EASY"), ALIGN_CENTER | ALIGN_MIDDLE);
     LABEL_Print(&mediumLabel, &font, LANGUAGE_GetText("mountain:MEDIUM"), ALIGN_CENTER | ALIGN_MIDDLE);
     LABEL_Print(&hardLabel, &font, LANGUAGE_GetText("mountain:HARD"), ALIGN_CENTER | ALIGN_MIDDLE);
@@ -2380,12 +2396,12 @@ moved:
             }
         }
         if (groundY - rider->y < AIR_HEIGHT) {
-            if (SOUND_IsPlaying(rider->airSound)) {
+            if (rider->airSound && SOUND_IsPlaying(rider->airSound)) {
                 SOUND_Stop(rider->airSound);
                 SOUND_Play(rider->rollSound, 1);
             }
         } else {
-            if (SOUND_IsPlaying(rider->rollSound)) {
+            if (rider->airSound && SOUND_IsPlaying(rider->rollSound)) {
                 SOUND_Stop(rider->rollSound);
                 SOUND_Play(rider->airSound, 1);
                 SOUND_SetVolume(rider->airSound, AIR_VOLUME);
@@ -2432,7 +2448,7 @@ moved:
         player->crash = crash;
         if (SOUND_IsPlaying(rider->rollSound))
             SOUND_Stop(rider->rollSound);
-        if (SOUND_IsPlaying(rider->airSound))
+        if (rider->airSound && SOUND_IsPlaying(rider->airSound))
             SOUND_Stop(rider->airSound);
         if (SOUND_IsPlaying(rider->jumpSound))
             SOUND_Stop(rider->jumpSound);
@@ -2500,7 +2516,7 @@ static int mountain_LoseLife(void)
 {
     if (SOUND_IsPlaying(rider->rollSound))
         SOUND_Stop(rider->rollSound);
-    if (SOUND_IsPlaying(rider->airSound))
+    if (rider->airSound && SOUND_IsPlaying(rider->airSound))
         SOUND_Stop(rider->airSound);
     if (rider->groundSound && SOUND_IsPlaying(rider->groundSound))
         SOUND_Stop(rider->groundSound);
@@ -3020,6 +3036,7 @@ static void mountain_SaveResult(void)
     int i;
     int stored[PARTS];
     char name[260];
+    char *title = MOUNTAIN_scene.title;
 
     PRESET_FLAGS(stored);
     PROFILE_GetSectionData(0, stored, sizeof(stored));
@@ -3036,8 +3053,9 @@ static void mountain_SaveResult(void)
             }
         }
     }
-    INI_GetSectionName(maps, levelIndex, name);
-    HISCORE_Submit(LANGUAGE_GetText(name), levelIndex, rider->score, scoreLimits, HISCORE_POINTS, NULL);
+    if (maps && INI_GetSectionName(maps, levelIndex, name) == 0)
+        title = name;
+    HISCORE_Submit(LANGUAGE_GetText(title), levelIndex, rider->score, scoreLimits, HISCORE_POINTS, NULL);
 }
 
 static int mountain_CheckFinish(void)

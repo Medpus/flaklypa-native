@@ -106,7 +106,8 @@ static void goodbye_Begin(intptr_t data)
     if (!data)
         fireworkCount = 0;
     SUBTITLE_Load();
-    FACT_Load();
+    if (!GAME_isOriginal)
+        FACT_Load();
     MUSIC_Play("track14", 1);
     EVENT_AddTimer(EVENT_GetTime() + FIREWORK_DELAY, FIREWORK_INTERVAL, TIMER_FIREWORK);
     EVENT_AddTimer(EVENT_GetTime(), STAR_INTERVAL, TIMER_STAR);

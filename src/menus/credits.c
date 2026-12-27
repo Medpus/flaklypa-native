@@ -82,6 +82,25 @@ static int credits_HandleEvent(Event *event)
     return 0;
 }
 
+Ini *CREDITS_Load(void)
+{
+    if (!GAME_isOriginal)
+        return INI_Load(SCENE_GetPath("credits.ini"));
+    return INI_FromString("[credits]\n"
+                          "text0=Fl\xe5klypa Grand Prix\npause0=1\n"
+                          "text1=Caprino Filmcenter og Capricornus, 2000\nfont1=0\npause1=2\n"
+                          "text2=Figurer og milj\xf8\nfont2=0\ntext3=Kjell Aukrust\npause3=1\n"
+                          "text4=Film\nfont4=0\ntext5=Ivo Caprino\npause5=1\n"
+                          "text6=Regi\nfont6=0\ntext7=Remo Caprino\npause7=1\n"
+                          "text8=Spilldesign\nfont8=0\ntext9=Joe Dever\\nTerry Greer\\nRemo Caprino\npause9=1\n"
+                          "text10=Programmeringsleder\nfont10=0\ntext11=Mario Caprino\npause11=1\n"
+                          "text12=Animasjonsleder\nfont12=0\ntext13=Vojislav Dimitrijevic\npause13=1\n"
+                          "text14=Grafikkleder\nfont14=0\ntext15=Jan Fulton\npause15=1\n"
+                          "text16=Lyd\nfont16=0\ntext17=Aleksandar Dimitrijevic\\nJacob Trier\npause17=1\n"
+                          "text18=Filmmusikk\nfont18=0\ntext19=Bent Fabricius-Bjerre\npause19=1\n"
+                          "text20=Video\nfont20=0\ntext21=Smacker\nimage21=smacker\npause21=5\n");
+}
+
 static void credits_Begin(intptr_t data)
 {
     Point size;
@@ -91,7 +110,7 @@ static void credits_Begin(intptr_t data)
     MUSIC_Play("track16", 0);
     BITFONT_Load(&fonts[0], "White Amerigo BT_10_");
     BITFONT_Load(&fonts[1], "White Amerigo BT_14_");
-    credits = INI_Load(SCENE_GetPath("credits.ini"));
+    credits = CREDITS_Load();
     textCount = credits_Measure(&size, positions, MAX_TEXTS);
     RECT_GetSize((Rect *)&textRect, &view.x, &view.y);
     RECT_Align(&position.x, &position.y, size.x, size.y, (Rect *)&textRect, ALIGN_CENTER);

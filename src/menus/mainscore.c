@@ -188,19 +188,26 @@ static void mainscore_LoadMedals(void)
 static int mainscore_LoadGames(void)
 {
     int count = 0;
-    Ini *ini = INI_Load(SCENE_GetPath("subgame.ini"));
+    Ini *ini = GAME_isOriginal ? NULL : INI_Load(SCENE_GetPath("subgame.ini"));
+    int limit = GAME_isOriginal ? GAME_sceneCount : MAX_GAMES;
     int i;
 
     LISTBOX_Create(&gameList, (Rect *)&listArea, NULL, NULL, 0, LISTBOX_SHARED_SURFACES);
     LISTBOX_SetHighlightColor(&gameList, HIGHLIGHT_COLOR);
     memset(games, 0, sizeof(games));
-    for (i = 0; i < MAX_GAMES; i++) {
+    for (i = 0; i < limit && count < MAX_GAMES; i++) {
         Subgame *game = &games[count];
+        char *name = "";
         char key[32];
         char title[32];
 
+        if (GAME_isOriginal) {
+            if (GAME_scenes[i]->type != SCENE_SUBGAME)
+                continue;
+            name = GAME_scenes[i]->name;
+        }
         sprintf(key, "game%d", i);
-        INI_CopyString(ini, "subgame", key, game->name, "");
+        INI_CopyString(ini, "subgame", key, game->name, name);
         if (!game->name[0])
             break;
         sprintf(key, "version%d", i);

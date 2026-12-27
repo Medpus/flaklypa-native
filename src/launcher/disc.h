@@ -7,6 +7,7 @@ typedef struct Disc Disc;
 
 int DISC_IsDataName(const char *path);
 int DISC_IsImageName(const char *path);
+int DISC_IsInstallerLayout(const char *name, Uint64 size);
 /* If the companion of a sheet is missing, returns its name in missing. */
 Disc *DISC_Open(const char *path, char *missing, size_t size);
 /* Takes ownership of the stream even if it is not a CD. */

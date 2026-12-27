@@ -759,7 +759,8 @@ static void activity_Begin(intptr_t data)
     activity_SelectTool(HOTSPOT_PICTURE);
     if (args.picture)
         activity_AddPicture(PREVIEW_PICTURE);
-    MUSIC_Play("subgame21", 0);
+    if (!GAME_isOriginal)
+        MUSIC_Play("subgame21", 0);
 }
 
 static void activity_InitSpinner(Spinner *spinner, const Rect *rect, int value)

@@ -59,6 +59,7 @@ typedef struct {
     Replacement *files;
     Import *import;
     ImportStatus status;
+    const GameEdition *edition;
     int total[DISCS];
     int installed[DISCS];
     Selection dropped;
@@ -203,12 +204,24 @@ static const char *startscreen_Warning(const Screen *screen)
     return screen->message;
 }
 
+static void startscreen_SetEdition(Screen *screen, const GameEdition *edition)
+{
+    int i;
+
+    screen->edition = edition;
+    SDL_zeroa(screen->total);
+    for (i = 0; i < edition->count; i++)
+        screen->total[GAMEFILES_GetDisc(edition, &edition->files[i]) - 1]++;
+}
+
 static void startscreen_CountFiles(Screen *screen)
 {
     int i;
 
-    for (i = 0; i < DISCS; i++)
-        screen->installed[i] = screen->total[i] - GAMEFILES_CountMissing(screen->directory, i + 1);
+    startscreen_SetEdition(screen, GAMEFILES_GetEdition(screen->directory));
+    SDL_zeroa(screen->installed);
+    for (i = 0; i < screen->edition->discs; i++)
+        screen->installed[i] = screen->total[i] - GAMEFILES_CountMissing(screen->edition, screen->directory, i + 1);
 }
 
 static void startscreen_Inspect(Screen *screen, int play)
@@ -220,7 +233,7 @@ static void startscreen_Inspect(Screen *screen, int play)
     screen->notice = NULL;
     screen->warning = NULL;
     startscreen_CountFiles(screen);
-    if (screen->installed[0] + screen->installed[1] == GAMEFILES_count) {
+    if (screen->installed[0] + screen->installed[1] == screen->edition->count) {
         screen->startsWhenChecked = play;
         startscreen_Import(screen, NULL, 0);
     }
@@ -228,6 +241,7 @@ static void startscreen_Inspect(Screen *screen, int play)
 
 static void startscreen_Ready(Screen *screen, const char *notice)
 {
+    startscreen_SetEdition(screen, GAMEFILES_GetEdition(screen->directory));
     screen->page = PAGE_READY;
     screen->canRetry = 0;
     screen->focused = ACTION_PLAY;
@@ -262,6 +276,8 @@ static void startscreen_FollowImport(Screen *screen)
         return;
     IMPORT_Close(screen->import);
     screen->import = NULL;
+    if (screen->status.edition)
+        startscreen_SetEdition(screen, screen->status.edition);
     IMPORT_Describe(&screen->status, screen->directory, screen->message, sizeof(screen->message));
     SDL_Log("%s", screen->message);
     if (IMPORT_IsReady(&screen->status)) {
@@ -296,8 +312,8 @@ static void startscreen_FollowImport(Screen *screen)
     }
     if (screen->page == PAGE_FILES)
         screen->page = PAGE_INSTALL;
-    screen->canRetry =
-        !screen->files || (screen->status.state == IMPORT_CANCELLED && !GAMEFILES_CountMissing(screen->directory, 0));
+    screen->canRetry = !screen->files
+        || (screen->status.state == IMPORT_CANCELLED && !GAMEFILES_CountMissing(screen->edition, screen->directory, 0));
     screen->pressed = ACTION_NONE;
     screen->focused = screen->canRetry ? ACTION_CHECK : ACTION_NONE;
     screen->hovered = ACTION_NONE;
@@ -320,7 +336,7 @@ static void startscreen_FollowImport(Screen *screen)
 static void startscreen_Act(Screen *screen, Action action)
 {
     static const SDL_DialogFileFilter filters[] = {
-        {"CD-filer og arkiver", "iso;bin;cue;img;ccd;mdf;mds;nrg;zip;7z"},
+        {"CD-filer og arkiver", "iso;bin;cue;img;ccd;mdf;mds;nrg;zip;7z;rar"},
         {"Alle filer", "*"},
     };
     const char *downloads = NULL;
@@ -466,11 +482,16 @@ static void startscreen_DrawButton(const Screen *screen, const Button *button)
         y - 14 * CANVAS_LINE_HEIGHT / 2 + pressed, font, 14, text);
 }
 
-static void startscreen_DrawHeader(void)
+static void startscreen_DrawHeader(const Screen *screen)
 {
+    const char *edition = screen->edition == &GAMEFILES_original ? "Vanlig utgave fra 2000" : "Gullutgave fra 2002";
+
+    if ((screen->page == PAGE_INSTALL || screen->page == PAGE_REPLACE) && !screen->installed[0]
+        && !screen->installed[1])
+        edition = "Vanlig utgave fra 2000 eller Gullutgave fra 2002";
     CANVAS_DrawIcon(30, 30, 46);
     CANVAS_Write(TITLE, 91, 28, CANVAS_BOLD, 21, ink);
-    CANVAS_Write("Gullutgave fra 2002", 91, 57, CANVAS_REGULAR, 14, muted);
+    CANVAS_Write(edition, 91, 57, CANVAS_REGULAR, 14, muted);
     CANVAS_Fill(MARGIN, 99, INNER_WIDTH, 1, divider);
 }
 
@@ -478,7 +499,10 @@ static void startscreen_DrawDiscs(const Screen *screen)
 {
     int i;
 
-    for (i = 0; i < DISCS; i++) {
+    if ((screen->page == PAGE_INSTALL || screen->page == PAGE_REPLACE) && !screen->installed[0]
+        && !screen->installed[1])
+        return;
+    for (i = 0; i < screen->edition->discs; i++) {
         int x = 42 + i * 168;
         int count = screen->installed[i];
         int complete = count == screen->total[i] && !screen->canRetry;
@@ -499,7 +523,7 @@ static void startscreen_DrawDiscs(const Screen *screen)
                 SDL_strlcpy(text, "Mangler", sizeof(text));
             }
         }
-        CANVAS_Write(i ? "CD 2" : "CD 1", x + 17, 196, CANVAS_BOLD, 14, ink);
+        CANVAS_Write(screen->edition->discs == 1 ? "CD" : i ? "CD 2" : "CD 1", x + 17, 196, CANVAS_BOLD, 14, ink);
         CANVAS_Write(text, x + 63, 196, CANVAS_REGULAR, 14, muted);
     }
 }
@@ -507,14 +531,15 @@ static void startscreen_DrawDiscs(const Screen *screen)
 static void startscreen_DrawHelp(void)
 {
     CANVAS_Write("Hvor finner jeg spillfilene?", MARGIN, 23, CANVAS_BOLD, 20, ink);
-    CANVAS_Write("Bruk begge CD-ene fra den norske gullutgaven fra 2002.", MARGIN, 56, CANVAS_REGULAR, 14, muted);
-    CANVAS_Write("Spillet trenger 1,1 GB. Arkiver krever ekstra plass under import.", MARGIN, 77, CANVAS_REGULAR, 14,
+    CANVAS_Write("Du trenger norsk utgave fra 2000 eller begge CD-ene fra 2002.", MARGIN, 56, CANVAS_REGULAR, 14,
+        muted);
+    CANVAS_Write("Sett av 650 MB for vanlig utgave eller 1,1 GB for Gullutgaven.", MARGIN, 77, CANVAS_REGULAR, 14,
         muted);
     CANVAS_Write("Velg mappe", MARGIN, 111, CANVAS_BOLD, 14, ink);
-    CANVAS_WriteLines("Velg mappa med begge CD-ene eller mappa der spillet er installert.", 146, 111,
+    CANVAS_WriteLines("Velg mappa med CD-filene eller mappa der spillet er installert.", 146, 111,
         CANVAS_WIDTH - 146 - MARGIN, CANVAS_REGULAR, 14, muted);
     CANVAS_Write("Velg filer", MARGIN, 160, CANVAS_BOLD, 14, ink);
-    CANVAS_WriteLines("Velg ISO, BIN/CUE, IMG/CCD, MDF/MDS eller NRG. ZIP og 7z kan åpnes direkte.", 146, 160,
+    CANVAS_WriteLines("Velg ISO, BIN/CUE, IMG/CCD, MDF/MDS eller NRG. ZIP, 7z og RAR kan åpnes direkte.", 146, 160,
         CANVAS_WIDTH - 146 - MARGIN, CANVAS_REGULAR, 14, muted);
     CANVAS_Write("Les fra CD", MARGIN, 206, CANVAS_BOLD, 14, ink);
     CANVAS_Write("Sett inn og les én plate om gangen.", 146, 206, CANVAS_REGULAR, 14, muted);
@@ -536,8 +561,8 @@ static void startscreen_DrawProgress(const Screen *screen)
 
 static void startscreen_DrawStatus(const Screen *screen)
 {
-    const char *title = "Velg mappa med begge CD-ene.";
-    const char *hint = "Du kan også dra mappa eller CD-filene inn i vinduet.";
+    const char *title = "Legg til spillfilene";
+    const char *hint = "Dra inn mappa, arkivet eller CD-filene.";
     Action action = screen->hovered ? screen->hovered : screen->focused;
 
     if (screen->page == PAGE_READY) {
@@ -549,14 +574,15 @@ static void startscreen_DrawStatus(const Screen *screen)
     } else if (screen->canRetry) {
         title = "Spillfilene må kontrolleres.";
         hint = "Velg «Kontroller på nytt» for å fortsette.";
-    } else if (screen->installed[0] == screen->total[0] || screen->installed[1] == screen->total[1]) {
+    } else if (screen->edition->discs == 2
+        && (screen->installed[0] == screen->total[0] || screen->installed[1] == screen->total[1])) {
         title = screen->installed[0] == screen->total[0] ? "Legg til CD 2." : "Legg til CD 1.";
         hint = "Du trenger bare å gjøre dette én gang.";
     }
     if (screen->page == PAGE_REPLACE && !screen->canRetry) {
         if (!screen->installed[0] && !screen->installed[1])
             title = "Velg nye spillfiler.";
-        hint = "Du beholder de gamle filene til begge CD-ene er klare.";
+        hint = "Du beholder de gamle filene til alle de nye er kontrollert.";
     }
     if (screen->isChoosing)
         hint = "Venter på filvalg …";
@@ -567,9 +593,9 @@ static void startscreen_DrawStatus(const Screen *screen)
     else if (action == ACTION_CHECK && screen->page == PAGE_FILES)
         hint = "Sjekk om spillfiler mangler eller er skadet.";
     else if (action == ACTION_FILES)
-        hint = "Velg CD-filer, ZIP eller 7z. Du kan velge begge platene samtidig.";
+        hint = "Velg CD-filer, ZIP, 7z eller RAR. Du kan velge flere filer samtidig.";
     else if (action == ACTION_DIRECTORY)
-        hint = "Velg mappa med CD-filene eller et installert spill.";
+        hint = "Velg mappa med arkivet, CD-filene eller et installert spill.";
     else if (action == ACTION_DRIVES)
         hint = "Sett inn én plate om gangen.";
     else if (action == ACTION_HELP)
@@ -593,7 +619,7 @@ static void startscreen_Draw(Screen *screen)
     if (screen->showsHelp) {
         startscreen_DrawHelp();
     } else {
-        startscreen_DrawHeader();
+        startscreen_DrawHeader(screen);
         if (screen->import)
             startscreen_DrawProgress(screen);
         else if (screen->isDragging) {
@@ -754,13 +780,17 @@ int STARTSCREEN_Show(SDL_Window *window, SDL_Renderer *renderer, const char *dir
 {
     static Screen screen;
     SDL_RendererLogicalPresentation presentation;
-    int width, height, windowWidth, windowHeight, i;
+    int width, height, windowWidth, windowHeight;
     float density, scale;
     int verified = !IMPORT_IsNeeded(directory, record);
 
     SDL_zero(screen);
-    if (verified && (!files || hasScene))
+    if (verified && (!files || hasScene)) {
+        /* A scene can ask for input before the first game frame, for example to choose a puzzle. */
+        if (hasScene)
+            SDL_ShowWindow(window);
         return 1;
+    }
     if (!CANVAS_Open())
         return -1;
     if (!selectionEvent)
@@ -784,8 +814,6 @@ int STARTSCREEN_Show(SDL_Window *window, SDL_Renderer *renderer, const char *dir
     SDL_RenderClear(renderer);
     SDL_RenderPresent(renderer);
     SDL_ShowWindow(window);
-    for (i = 0; i < GAMEFILES_count; i++)
-        screen.total[GAMEFILES_GetDisc(&GAMEFILES_list[i]) - 1]++;
     if (verified)
         startscreen_Ready(&screen, NULL);
     else

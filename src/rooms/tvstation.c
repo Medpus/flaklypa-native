@@ -175,7 +175,8 @@ static void tvstation_Begin(intptr_t data)
     int reels;
     int found;
 
-    MUSIC_Play("ambience5", 0);
+    if (!GAME_isOriginal)
+        MUSIC_Play("ambience5", 0);
     SUBTITLE_Load();
     FACT_Load();
     EVENT_AddTimer(EVENT_GetTime() + MONITOR_INTERVAL, MONITOR_INTERVAL, TIMER_MONITORS);

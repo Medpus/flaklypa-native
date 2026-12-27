@@ -26,7 +26,7 @@ if(NOT TARGET Freetype::Freetype)
     add_library(Freetype::Freetype ALIAS freetype)
 endif()
 
-# Read ZIP and 7z without relying on unpacking tools or shared libraries on the user's machine.
+# Read ZIP, 7z and RAR without relying on unpacking tools or shared libraries on the user's machine.
 block(PROPAGATE zlib_SOURCE_DIR xz_SOURCE_DIR libarchive_SOURCE_DIR)
     set(FETCHCONTENT_TRY_FIND_PACKAGE_MODE NEVER)
     set(BUILD_SHARED_LIBS OFF)

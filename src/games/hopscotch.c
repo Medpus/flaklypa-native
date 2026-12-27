@@ -735,7 +735,7 @@ static void hopscotch_PlaySquareSound(int square)
     const Level *current;
 
     current = hopscotch_GetLevel();
-    sprintf(name, "%s%d", prefixes[current->grid], square + 1);
+    sprintf(name, "%s%d", GAME_isOriginal ? "" : prefixes[current->grid], square + 1);
     hopscotch_PlaySound(name);
 }
 

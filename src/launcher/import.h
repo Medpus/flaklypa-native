@@ -20,6 +20,7 @@ typedef enum {
 
 typedef struct {
     ImportState state;
+    const GameEdition *edition;
     float progress;
     int hasFoundFiles;
     int missing[2];

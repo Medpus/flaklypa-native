@@ -828,7 +828,8 @@ static void buildabike_Begin(intptr_t data)
     BUTTON_Create(BUTTON_HELP, 0, 0, "help_0", "help_1", NULL, NULL, NULL, NULL, BUTTON_TRANSPARENT);
     BUTTON_Create(BUTTON_EXIT, 728, 0, "exit_0", "exit_1", NULL, NULL, NULL, NULL, BUTTON_TRANSPARENT);
     lineTime = 0;
-    SCENE_AddAnim(&points, -1, -1, 5);
+    if (!GAME_isOriginal)
+        SCENE_AddAnim(&points, -1, -1, 5);
     BITFONT_Load(&counterFont, "Counter");
     counterFont.spacing.x = 1;
     buildabike_CreateTimeLabels();

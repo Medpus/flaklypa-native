@@ -11,6 +11,7 @@
 #define CONTROL_SETS 3
 
 #define RACE_MAX_CARS 4
+#define RACE_ORIGINAL_TRACKS 6
 #define RACE_PLAYERS 2
 #define RACE_MAX_LAPS 8
 #define RACE_NAME_SIZE 32

@@ -36,7 +36,7 @@ enum {
     HOTSPOT_TELEVISION,
     HOTSPOT_GRAMOPHONE,
     HOTSPOT_CAR_PART,
-    HOTSPOT_UNMAPPED,
+    HOTSPOT_SOLINE,
     HOTSPOT_GLASSES,
     HOTSPOT_BEN = 50,
     HOTSPOT_PUZZLE,
@@ -142,7 +142,7 @@ static HotspotCursor cursors[] = {
     {HOTSPOT_SHELF, CURSOR_character},
     {HOTSPOT_TELEVISION, CURSOR_character},
     {HOTSPOT_GRAMOPHONE, CURSOR_character},
-    {HOTSPOT_UNMAPPED, CURSOR_character},
+    {HOTSPOT_SOLINE, CURSOR_character},
     {HOTSPOT_BEN, CURSOR_character},
     {HOTSPOT_EMANUEL, CURSOR_character},
     {100, CURSOR_factopedia},
@@ -206,7 +206,7 @@ static void intent_Begin(intptr_t data)
     FACT_Load();
     SUBTITLE_Load();
     ANIMSEQ_Init();
-    ANIMSEQ_AddActor(SOLINE, HOTSPOT_PUZZLE);
+    ANIMSEQ_AddActor(SOLINE, GAME_isOriginal ? HOTSPOT_SOLINE : HOTSPOT_PUZZLE);
     ANIMSEQ_SetSequences(SOLINE, solineStill, solineBored, NULL);
     ANIMSEQ_AddActor(BEN, HOTSPOT_BEN);
     ANIMSEQ_SetZ(BEN, BEN_Z);
@@ -310,7 +310,7 @@ static void intent_MouseDown(int hotspot, int x, int y)
     case HOTSPOT_GRAMOPHONE:
         ANIMSEQ_Play(dance);
         break;
-    case HOTSPOT_UNMAPPED:
+    case HOTSPOT_SOLINE:
         ANIMSEQ_PlayAnim(&clip003a);
         break;
     case HOTSPOT_CAR_PART: {

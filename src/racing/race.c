@@ -1264,6 +1264,8 @@ int RACE_LoadTrack(char *path)
     race_ShowTrackProgress(10);
     RACE_track->id = INI_GetInt(ini, ini->section, "id", -1);
     RACE_track->award = INI_GetInt(ini, ini->section, "award", -1);
+    if (GAME_isOriginal && RACE_track->id > 0 && RACE_track->id < RACE_ORIGINAL_TRACKS)
+        RACE_track->award = RACE_track->id;
     RACE_track->difficulty = INI_GetFloat(ini, ini->section, "difficulty", 1.0f);
     RACE_track->speed = INI_GetFloat(ini, ini->section, "speed", 1.0f);
     INI_CopyString(ini, ini->section, "track", name, "");

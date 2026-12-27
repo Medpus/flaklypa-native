@@ -17,6 +17,7 @@
 #include "engine/profile.h"
 #include "gui/label.h"
 #include "gui/subtitle.h"
+#include "menus/credits.h"
 
 #define MAX_LINES 48
 #define LINE_LENGTH 64
@@ -85,6 +86,10 @@ static int outro_HandleEvent(Event *event)
     case EVENT_BEGIN_SCENE:
         outro_Begin(event->data);
         break;
+    case EVENT_END_SCENE:
+        INI_Free(credits);
+        credits = NULL;
+        break;
     case EVENT_MOUSE_DOWN:
         outro_MouseDown(event->hotspot, EVENT_X(event), EVENT_Y(event));
         break;
@@ -109,7 +114,7 @@ static int outro_HandleEvent(Event *event)
 
 static void outro_Begin(intptr_t data)
 {
-    credits = INI_Load(SCENE_GetPath("credits.ini"));
+    credits = CREDITS_Load();
     textCount = 0;
     BITFONT_Load(&fonts[0], "White Amerigo BT_10_");
     BITFONT_Load(&fonts[1], "White Amerigo BT_14_");

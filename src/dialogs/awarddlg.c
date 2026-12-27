@@ -18,6 +18,7 @@
 #include "gui/dialog.h"
 #include "gui/label.h"
 #include "gui/tooltip.h"
+#include "racing/race.h"
 
 #define HANDLER_PRIORITY 50
 
@@ -115,7 +116,6 @@ static Dialog dialog = {"awarddlg", 1};
 static int pictureCategories[PICTURE_GROUPS] = {
     AWARD_IMAGES, AWARD_CARS, AWARD_TRACKS, AWARD_BUTTERFLIES, AWARD_ANAGLYPHS};
 static char *pictureFiles[PICTURE_GROUPS] = {"image_%02d", "car_%02d", "track_%02d", "butterfly_%02d", "3dimage_%02d"};
-static int pictureStarts[PICTURE_GROUPS + 1] = {0, 31, 41, 49, 64, 79};
 
 static Font smallFont;
 static Font largeFont;
@@ -152,6 +152,16 @@ int AWARDDLG_GetButterflyNumber(int index)
     return -1;
 }
 
+static int awarddlg_PictureStart(int group)
+{
+    int start = 0;
+    int i;
+
+    for (i = 0; i < group; i++)
+        start += AWARDDLG_GetCount(pictureCategories[i]);
+    return start;
+}
+
 int AWARDDLG_IsPictureUnlocked(int picture)
 {
     int group = awarddlg_GetPictureGroup(picture);
@@ -162,7 +172,7 @@ int AWARDDLG_IsPictureUnlocked(int picture)
     category = pictureCategories[group];
     if (category == AWARD_ANAGLYPHS)
         return 1;
-    return AWARDDLG_IsUnlocked(category, AWARDDLG_Get(category), picture - pictureStarts[group]);
+    return AWARDDLG_IsUnlocked(category, AWARDDLG_Get(category), picture - awarddlg_PictureStart(group));
 }
 
 static int awarddlg_GetPictureGroup(int picture)
@@ -170,7 +180,7 @@ static int awarddlg_GetPictureGroup(int picture)
     int i;
 
     for (i = 0; i < PICTURE_GROUPS; i++)
-        if (picture < pictureStarts[i + 1])
+        if (picture < awarddlg_PictureStart(i + 1))
             return i;
     return -1;
 }
@@ -181,7 +191,7 @@ char *AWARDDLG_GetPictureTitle(int picture)
 
     if (group < 0)
         return NULL;
-    return AWARDDLG_GetName(pictureCategories[group], picture - pictureStarts[group]);
+    return AWARDDLG_GetName(pictureCategories[group], picture - awarddlg_PictureStart(group));
 }
 
 int AWARDDLG_GetPictureFile(int picture, char *file)
@@ -190,13 +200,13 @@ int AWARDDLG_GetPictureFile(int picture, char *file)
 
     if (group < 0)
         return 0;
-    sprintf(file, pictureFiles[group], picture - pictureStarts[group] + 1);
+    sprintf(file, pictureFiles[group], picture - awarddlg_PictureStart(group) + 1);
     return 1;
 }
 
 int AWARDDLG_GetPictureCount(void)
 {
-    return pictureStarts[PICTURE_GROUPS];
+    return awarddlg_PictureStart(PICTURE_GROUPS);
 }
 
 int AWARDDLG_GetPictureRange(int category, int *first, int *end)
@@ -209,8 +219,8 @@ int AWARDDLG_GetPictureRange(int category, int *first, int *end)
         if (pictureCategories[i] == category)
             break;
     if (i < PICTURE_GROUPS) {
-        start = pictureStarts[i];
-        stop = pictureStarts[i + 1];
+        start = awarddlg_PictureStart(i);
+        stop = awarddlg_PictureStart(i + 1);
     }
     if (first)
         *first = start;
@@ -229,7 +239,7 @@ int AWARDDLG_Get(int category)
 
 char *AWARDDLG_GetName(int category, int index)
 {
-    if (index >= 0 && index < awardCounts[category]) {
+    if (index >= 0 && index < AWARDDLG_GetCount(category)) {
         if (category == AWARD_BUTTERFLIES)
             index = AWARDDLG_GetButterflyNumber(index);
         return LANGUAGE_GetText(awardNames[category][index]);
@@ -261,6 +271,12 @@ static int awarddlg_TestBit(int bits, int index)
 
 int AWARDDLG_GetCount(int category)
 {
+    if (GAME_isOriginal) {
+        if (category == AWARD_TRACKS)
+            return RACE_ORIGINAL_TRACKS;
+        if (category == AWARD_SCENES || category == AWARD_ANAGLYPHS)
+            return 0;
+    }
     return awardCounts[category];
 }
 
@@ -269,7 +285,7 @@ int AWARDDLG_CountUnlocked(int category, int value)
     int count = 0;
     int i;
 
-    for (i = 0; i < awardCounts[category]; i++)
+    for (i = 0; i < AWARDDLG_GetCount(category); i++)
         if (AWARDDLG_IsUnlocked(category, value, i))
             count++;
     return count;
@@ -277,7 +293,7 @@ int AWARDDLG_CountUnlocked(int category, int value)
 
 int AWARDDLG_Unlock(int category, int value, int index)
 {
-    if (awardCounts[category] > index) {
+    if (AWARDDLG_GetCount(category) > index) {
         switch (category) {
         case AWARD_PARTS:
         case AWARD_BONUS:
@@ -334,7 +350,7 @@ static int awarddlg_UnlockNext(int category, int value, int *count, int *indices
     int found = 0;
     int i;
 
-    for (i = 0; found < *count && i < awardCounts[category]; i++) {
+    for (i = 0; found < *count && i < AWARDDLG_GetCount(category); i++) {
         if (!AWARDDLG_IsUnlocked(category, value, i)) {
             value = AWARDDLG_Unlock(category, value, i);
             if (indices)
@@ -350,6 +366,8 @@ int AWARDDLG_IsSceneUnlocked(int scene)
 {
     int unlocked = 0;
 
+    if (!AWARDDLG_GetCount(AWARD_SCENES))
+        return 1;
     PROFILE_GetData(ANAGLYPH_SECTION, ANAGLYPH_DATA, &unlocked, sizeof(unlocked));
     return unlocked == (unlocked | (1 << scene));
 }
@@ -632,6 +650,8 @@ void AWARDDLG_ShowJigsaw(void)
 
 void AWARDDLG_ShowScene(int scene)
 {
+    if (!AWARDDLG_GetCount(AWARD_SCENES))
+        return;
     AWARDDLG_Show(AWARD_SCENES, LANGUAGE_GetText("awarddlg:TITLE_3DSCENE"), LANGUAGE_GetText("awarddlg:DESC_3DSCENE"),
         scene, AWARD_BY_INDEX);
 }

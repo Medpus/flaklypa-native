@@ -28,6 +28,7 @@ struct IniSection {
     char *text;
 };
 
+static Ini *ini_Parse(Ini *ini);
 static int ini_CompareSections(const void *a, const void *b);
 static void ini_Trim(char *text, int length, int *start, int *trimmed);
 static int ini_IsSpace(int c);
@@ -86,19 +87,33 @@ Ini *INI_Load(char *path)
 {
     File *file = GAME_OpenFile(path);
     Ini *ini;
-    char *line;
     int size;
-    int i;
 
     if (!file)
         return NULL;
     size = FILE_GetSize(file);
-    ini = malloc(size + sizeof(*ini));
+    ini = calloc(1, size + sizeof(*ini));
+    if (ini)
+        FILE_Read(ini->text, size, 1, file);
+    FILE_Close(file);
+    return ini ? ini_Parse(ini) : NULL;
+}
+
+Ini *INI_FromString(const char *text)
+{
+    Ini *ini = calloc(1, strlen(text) + sizeof(*ini));
+
     if (!ini)
         return NULL;
-    memset(ini, 0, size + sizeof(*ini));
-    FILE_Read(ini->text, size, 1, file);
-    FILE_Close(file);
+    strcpy(ini->text, text);
+    return ini_Parse(ini);
+}
+
+static Ini *ini_Parse(Ini *ini)
+{
+    char *line;
+    int i;
+
     ini->line = 0;
     line = ini->text;
     for (;;) {

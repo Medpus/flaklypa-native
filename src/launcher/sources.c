@@ -20,6 +20,7 @@ struct Sources {
     char *archives[MAX_SOURCES];
     int archiveCount;
     int hasTorrent;
+    Uint8 *matches;
     char problem[SOURCES_PROBLEM_SIZE];
 };
 
@@ -31,7 +32,7 @@ typedef struct {
 
 static const char *const gameDirectories[] = {"data", "data1", "data2", "data3", "lang", "lang1", "lang2", "lang3",
     "language", "language1", "language2", "language3"};
-static const char *const archiveExtensions[] = {".rar", ".tar", ".gz", ".xz", ".bz2", ".zst"};
+static const char *const archiveExtensions[] = {".tar", ".gz", ".xz", ".bz2", ".zst"};
 static const char *const partialExtensions[] = {".part", ".!qb", ".!ut", ".!bt", ".crdownload", ".download"};
 
 static void sources_VisitDirectory(Sources *sources, const char *path, int depth);
@@ -111,19 +112,99 @@ static SDL_IOStream *sources_OpenFile(const Source *source, const GameFile *file
     return stream ? stream : sources_OpenPath(source, file->path);
 }
 
-static int sources_HoldsGame(const Source *source)
+enum {
+    MATCH_ORIGINAL = 1,
+    MATCH_GOLD = 2,
+    MATCH_DIRECT = 4
+};
+
+/* All paths in the 2000 edition also occur in the Gold Edition. Count each path only once,
+   even when a folder contains both an archive and the files extracted from it. */
+void SOURCES_Match(Sources *sources, const GameFile *file, Uint64 size)
 {
+    const GameFile *original = GAMEFILES_Find(&GAMEFILES_original, file->path);
+    Uint8 *matches = &sources->matches[file - GAMEFILES_list];
+
+    if (original && original->size == size)
+        *matches |= MATCH_ORIGINAL;
+    if (file->size == size)
+        *matches |= MATCH_GOLD;
+}
+
+static int sources_HoldsGame(Sources *sources, const Source *source)
+{
+    int found = 0;
+    int i;
+
+    for (i = 0; i < GAMEFILES_count && !SDL_GetAtomicInt(sources->isCancelled); i++) {
+        const GameFile *file = &GAMEFILES_list[i];
+        SDL_IOStream *stream = sources_OpenFile(source, file);
+
+        if (stream) {
+            sources->matches[i] |= MATCH_DIRECT;
+            SOURCES_Match(sources, file, SDL_GetIOSize(stream));
+            SDL_CloseIO(stream);
+            found = 1;
+        }
+    }
+    return found;
+}
+
+int SOURCES_HasFile(const Sources *sources, const GameFile *file)
+{
+    const GameFile *entry = GAMEFILES_Find(&GAMEFILES_gold, file->path);
+
+    return entry && (sources->matches[entry - GAMEFILES_list] & MATCH_DIRECT);
+}
+
+const GameEdition *SOURCES_GetDiscEdition(Disc *disc)
+{
+    Source source = {NULL, disc};
+    int i;
+
+    for (i = 0; i < GAMEFILES_original.count; i++) {
+        const GameFile *file = &GAMEFILES_original.files[i];
+        SDL_IOStream *stream;
+        Sint64 size;
+
+        if (!SDL_strstr(file->path, ".bin"))
+            continue;
+        stream = sources_OpenFile(&source, file);
+        if (!stream)
+            continue;
+        size = SDL_GetIOSize(stream);
+        SDL_CloseIO(stream);
+        if (size == file->size)
+            return &GAMEFILES_original;
+        if (size == GAMEFILES_Find(&GAMEFILES_gold, file->path)->size)
+            return &GAMEFILES_gold;
+    }
+    return NULL;
+}
+
+const GameEdition *SOURCES_GetEdition(const Sources *sources)
+{
+    int original = 0;
+    int gold = 0;
+    int packages = 0;
     int i;
 
     for (i = 0; i < GAMEFILES_count; i++) {
-        SDL_IOStream *stream = sources_OpenFile(source, &GAMEFILES_list[i]);
+        int matches = sources->matches[i];
 
-        if (stream) {
-            SDL_CloseIO(stream);
-            return 1;
-        }
+        if (matches & MATCH_ORIGINAL)
+            original++;
+        if (matches & MATCH_GOLD)
+            gold++;
+        if (SDL_strstr(GAMEFILES_list[i].path, ".bin"))
+            packages |= matches;
     }
-    return 0;
+    /* Tunes share sizes. Prefer the most complete set of files, with Gold winning a tie. */
+    if (!(packages & MATCH_ORIGINAL))
+        return (packages & MATCH_GOLD) ? &GAMEFILES_gold : NULL;
+    if (!(packages & MATCH_GOLD) || original * GAMEFILES_gold.count > gold * GAMEFILES_original.count)
+        return &GAMEFILES_original;
+    return &GAMEFILES_gold;
 }
 
 static void sources_Close(Source *source)
@@ -133,16 +214,18 @@ static void sources_Close(Source *source)
     SDL_free(source->directory);
 }
 
-static void sources_AddSource(Sources *sources, const char *directory, Disc *disc)
+static int sources_AddSource(Sources *sources, const char *directory, Disc *disc)
 {
     Source source;
 
     source.directory = directory ? SDL_strdup(directory) : NULL;
     source.disc = disc;
-    if (sources->count < MAX_SOURCES && (disc || source.directory) && sources_HoldsGame(&source))
+    if (sources->count < MAX_SOURCES && (disc || source.directory) && sources_HoldsGame(sources, &source)) {
         sources->list[sources->count++] = source;
-    else
-        sources_Close(&source);
+        return 1;
+    }
+    sources_Close(&source);
+    return 0;
 }
 
 static void sources_AddImage(Sources *sources, const char *path, const char *name)
@@ -178,9 +261,9 @@ static void sources_AddArchive(Sources *sources, const char *path)
 
 static int sources_CanUnpack(const char *name)
 {
-    const char *extension = SDL_strrchr(name, '.');
+    static const char *const supported[] = {".zip", ".7z", ".rar"};
 
-    return extension && (!SDL_strcasecmp(extension, ".zip") || !SDL_strcasecmp(extension, ".7z"));
+    return sources_HasExtension(name, supported, SDL_arraysize(supported));
 }
 
 static void sources_CheckDownload(Sources *sources, const char *name)
@@ -212,11 +295,16 @@ static SDL_EnumerationResult SDLCALL sources_VisitEntry(void *data, const char *
     if (*name == '.' || !SDL_GetPathInfo(path, &info))
         return SDL_ENUM_CONTINUE;
     if (info.type == SDL_PATHTYPE_DIRECTORY) {
-        if (sources_IsGameDirectory(name))
-            visit->holdsGame = 1;
-        else if (visit->depth < MAX_DEPTH)
+        /* A directory named Data may itself contain an archive or a complete CD. */
+        if (sources_IsGameDirectory(name)) {
+            if (visit->holdsGame < 0)
+                visit->holdsGame = sources_AddSource(visit->sources, directory, NULL);
+            if (visit->holdsGame)
+                return SDL_ENUM_CONTINUE;
+        }
+        if (visit->depth < MAX_DEPTH)
             sources_VisitDirectory(visit->sources, path, visit->depth + 1);
-    } else if (DISC_IsImageName(name)) {
+    } else if (DISC_IsImageName(name) && !DISC_IsInstallerLayout(name, info.size)) {
         sources_AddImage(visit->sources, path, name);
     } else if (sources_CanUnpack(name)) {
         sources_AddArchive(visit->sources, path);
@@ -232,30 +320,68 @@ static void sources_VisitDirectory(Sources *sources, const char *path, int depth
 
     visit.sources = sources;
     visit.depth = depth;
-    visit.holdsGame = 0;
+    visit.holdsGame = -1;
     SDL_EnumerateDirectory(path, sources_VisitEntry, &visit);
-    if (visit.holdsGame)
-        sources_AddSource(sources, path, NULL);
 }
 
-/* The user may have picked one of the directories of the game instead of the one that holds them all. */
-static void sources_AddDirectory(Sources *sources, char path[PATH_SIZE])
+/* Accept a selection inside Language/no or Data/fence/tunes without walking up unrelated directories. */
+static void sources_FindRoot(char path[PATH_SIZE])
 {
-    if (sources_IsGameDirectory(sources_GetName(path)))
+    char parent[PATH_SIZE];
+    const char *name = sources_GetName(path);
+
+    if (sources_IsGameDirectory(name)) {
         sources_GoUp(path);
+        return;
+    }
+    SDL_strlcpy(parent, path, sizeof(parent));
+    if (!SDL_strcasecmp(name, "tunes")) {
+        sources_GoUp(parent);
+        if (SDL_strcasecmp(sources_GetName(parent), "fence"))
+            return;
+        name = sources_GetName(parent);
+    }
+    if (!SDL_strcasecmp(name, "fence")) {
+        sources_GoUp(parent);
+        if (SDL_strcasecmp(sources_GetName(parent), "data"))
+            return;
+    } else if (!SDL_strcasecmp(name, "no")) {
+        sources_GoUp(parent);
+        name = sources_GetName(parent);
+        if (SDL_strncasecmp(name, "language", sizeof("language") - 1) || !sources_IsGameDirectory(name))
+            return;
+    } else {
+        return;
+    }
+    sources_GoUp(parent);
+    SDL_strlcpy(path, parent, PATH_SIZE);
+}
+
+static void sources_AddDirectory(Sources *sources, const char *path)
+{
+    char root[PATH_SIZE];
+
+    SDL_strlcpy(root, path, sizeof(root));
+    sources_FindRoot(root);
+    if (SDL_strcmp(root, path) && sources_AddSource(sources, root, NULL))
+        return;
     sources_VisitDirectory(sources, path, 0);
 }
 
-static void sources_AddFile(Sources *sources, char path[PATH_SIZE])
+static void sources_AddFile(Sources *sources, char path[PATH_SIZE], Uint64 size)
 {
     const char *name = sources_GetName(path);
     int i;
 
+    if (DISC_IsInstallerLayout(name, size)) {
+        sources_GoUp(path);
+        sources_AddSource(sources, path, NULL);
+        return;
+    }
     for (i = 0; i < GAMEFILES_count; i++) {
         if (!SDL_strcasecmp(name, sources_GetName(GAMEFILES_list[i].path))) {
             sources_GoUp(path);
-            if (sources_IsGameDirectory(sources_GetName(path)))
-                sources_GoUp(path);
+            sources_FindRoot(path);
             sources_AddSource(sources, path, NULL);
             return;
         }
@@ -266,7 +392,7 @@ static void sources_AddFile(Sources *sources, char path[PATH_SIZE])
         sources_AddArchive(sources, path);
     else if (sources_HasExtension(name, archiveExtensions, SDL_arraysize(archiveExtensions)))
         SDL_snprintf(sources->problem, sizeof(sources->problem),
-            "Pakk ut %s og velg mappa. ZIP og 7z kan åpnes direkte.", name);
+            "Pakk ut %s og velg mappa. ZIP, 7z og RAR kan åpnes direkte.", name);
     else
         sources_CheckDownload(sources, name);
 }
@@ -275,8 +401,14 @@ Sources *SOURCES_Create(SDL_AtomicInt *isCancelled)
 {
     Sources *sources = SDL_calloc(1, sizeof(*sources));
 
-    if (sources)
+    if (sources) {
+        sources->matches = SDL_calloc(GAMEFILES_count, sizeof(*sources->matches));
+        if (!sources->matches) {
+            SDL_free(sources);
+            return NULL;
+        }
         sources->isCancelled = isCancelled;
+    }
     return sources;
 }
 
@@ -288,6 +420,7 @@ void SOURCES_Destroy(Sources *sources)
         sources_Close(&sources->list[i]);
     for (i = 0; i < sources->archiveCount; i++)
         SDL_free(sources->archives[i]);
+    SDL_free(sources->matches);
     SDL_free(sources);
 }
 
@@ -301,7 +434,7 @@ void SOURCES_Add(Sources *sources, const char *path)
     if (!SDL_GetPathInfo(trimmed, &info))
         return;
     if (info.type == SDL_PATHTYPE_FILE)
-        sources_AddFile(sources, trimmed);
+        sources_AddFile(sources, trimmed, info.size);
     else
         sources_AddDirectory(sources, trimmed);
 }

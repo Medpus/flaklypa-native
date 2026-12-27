@@ -1,5 +1,7 @@
 #include "engine/windraw.h"
 
+#include <string.h>
+
 #include "engine/debug.h"
 #include "engine/event.h"
 #include "engine/language.h"
@@ -465,7 +467,8 @@ int WINDRAW_GetPixel(Surface *surface, int x, int y)
 {
     DDSURFACEDESC desc;
     Rect rect;
-    DWORD pixel;
+    DWORD pixel = 0;
+    unsigned int bytes;
     HRESULT result = WINDRAW_LockSurface(surface, &desc);
 
     if (result < 0) {
@@ -478,10 +481,9 @@ int WINDRAW_GetPixel(Surface *surface, int x, int y)
         WINDRAW_UnlockSurface(surface);
         return 0;
     }
-    pixel =
-        *(DWORD *)((BYTE *)desc.lpSurface + y * desc.lPitch + x * (((int)desc.ddpfPixelFormat.dwRGBBitCount + 7) / 8));
-    if ((int)desc.ddpfPixelFormat.dwRGBBitCount < 32)
-        pixel &= (1 << desc.ddpfPixelFormat.dwRGBBitCount) - 1;
+    bytes = (desc.ddpfPixelFormat.dwRGBBitCount + 7) / 8;
+    if (bytes <= sizeof(pixel))
+        memcpy(&pixel, (BYTE *)desc.lpSurface + y * desc.lPitch + x * bytes, bytes);
     WINDRAW_UnlockSurface(surface);
     return pixel;
 }

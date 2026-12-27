@@ -5,6 +5,7 @@
 
 #include "engine/bitfont.h"
 #include "engine/event.h"
+#include "engine/game.h"
 #include "engine/handler.h"
 #include "engine/ini.h"
 #include "engine/language.h"
@@ -60,6 +61,8 @@ void SUBTITLE_Load(void)
 {
     char name[256];
 
+    if (GAME_isOriginal)
+        return;
     if (ini)
         INI_Free(ini);
     sprintf(name, "subtitle\\%s.ini", language);

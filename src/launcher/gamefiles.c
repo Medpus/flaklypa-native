@@ -14,10 +14,40 @@
 static const char *const firstDisc[] = {"Data/", "Data1/", "Data2/", "Language/"};
 static const char tunes[] = "Data/fence/tunes/";
 
-int GAMEFILES_GetDisc(const GameFile *file)
+const GameFile *GAMEFILES_Find(const GameEdition *edition, const char *path)
 {
     int i;
 
+    for (i = 0; i < edition->count; i++) {
+        if (!SDL_strcmp(edition->files[i].path, path))
+            return &edition->files[i];
+    }
+    return NULL;
+}
+
+const GameEdition *GAMEFILES_GetEdition(const char *directory)
+{
+    int i;
+
+    for (i = 0; i < GAMEFILES_original.count; i++) {
+        const GameFile *file = &GAMEFILES_original.files[i];
+
+        if (!SDL_strstr(file->path, ".bin"))
+            continue;
+        if (GAMEFILES_IsInstalled(directory, file))
+            return &GAMEFILES_original;
+        if (GAMEFILES_IsInstalled(directory, GAMEFILES_Find(&GAMEFILES_gold, file->path)))
+            return &GAMEFILES_gold;
+    }
+    return &GAMEFILES_gold;
+}
+
+int GAMEFILES_GetDisc(const GameEdition *edition, const GameFile *file)
+{
+    int i;
+
+    if (edition->discs == 1)
+        return 1;
     for (i = 0; i < (int)SDL_arraysize(firstDisc); i++) {
         if (!SDL_strncmp(file->path, firstDisc[i], SDL_strlen(firstDisc[i])))
             return SDL_strncmp(file->path, tunes, sizeof(tunes) - 1) ? 1 : 2;
@@ -59,15 +89,15 @@ int GAMEFILES_IsInstalled(const char *directory, const GameFile *file)
     return isThere;
 }
 
-int GAMEFILES_CountMissing(const char *directory, int disc)
+int GAMEFILES_CountMissing(const GameEdition *edition, const char *directory, int disc)
 {
     int missing = 0;
     int i;
 
-    for (i = 0; i < GAMEFILES_count; i++) {
-        const GameFile *file = &GAMEFILES_list[i];
+    for (i = 0; i < edition->count; i++) {
+        const GameFile *file = &edition->files[i];
 
-        if ((!disc || GAMEFILES_GetDisc(file) == disc) && !GAMEFILES_IsInstalled(directory, file))
+        if ((!disc || GAMEFILES_GetDisc(edition, file) == disc) && !GAMEFILES_IsInstalled(directory, file))
             missing++;
     }
     return missing;

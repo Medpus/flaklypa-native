@@ -312,7 +312,14 @@ static int lettersort_HandleEvent(Event *event)
 
 static void lettersort_Begin(intptr_t data)
 {
-    countryFile = INI_Load(SCENE_GetPath("country.ini"));
+    if (GAME_isOriginal) {
+        countryFile = INI_FromString("[scandinavia]\nresource0=Norge\nresource1=Sverige\nresource2=Danmark\n"
+                                     "[europe]\nresource0=England\nresource1=Tyskland\nresource2=Frankrike\n"
+                                     "resource3=Spania\nresource4=Italia\nresource5=Ireland\n"
+                                     "[world]\nresource0=USA\nresource1=Canada\nresource2=Japan\n");
+    } else {
+        countryFile = INI_Load(SCENE_GetPath("country.ini"));
+    }
     lettersort_InitLetters();
     lettersort_InitBags();
     lettersort_InitClaws();

@@ -190,7 +190,8 @@ static void outtent_Begin(intptr_t data)
     backdrop.surface = SCENE_LoadSurface("backdrop2");
     MUSIC_Play("track9", 1);
     MUSIC_StartAmbient();
-    EVENT_AddTimer(EVENT_RandomRange(BALLOON_DELAY_MIN, BALLOON_DELAY_MAX) + EVENT_GetTime(), BALLOON_DELAY_MAX, 0);
+    if (!GAME_isOriginal)
+        EVENT_AddTimer(EVENT_RandomRange(BALLOON_DELAY_MIN, BALLOON_DELAY_MAX) + EVENT_GetTime(), BALLOON_DELAY_MAX, 0);
     cupsDrawn = 0;
     cushionsDrawn = 0;
     pathDrawn = 0;
