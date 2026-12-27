@@ -61,7 +61,7 @@ elseif(APPLE)
     set_target_properties(flaklypa PROPERTIES
         OUTPUT_NAME "Flåklypa Grand Prix"
         MACOSX_BUNDLE_BUNDLE_NAME "Flåklypa Grand Prix"
-        MACOSX_BUNDLE_GUI_IDENTIFIER no.flaklypa-recomp.flaklypa
+        MACOSX_BUNDLE_GUI_IDENTIFIER no.flaklypa-native.flaklypa
         MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
         MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
         MACOSX_BUNDLE_ICON_FILE icon.icns)
