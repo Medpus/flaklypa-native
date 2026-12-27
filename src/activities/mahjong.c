@@ -187,6 +187,8 @@ static void mahjong_End(void)
     DRAW_DestroyFont(&textFont);
     LABEL_Destroy(&titleLabel);
     LABEL_Destroy(&clockLabel);
+    LABEL_Destroy(&tileAnim);
+    LABEL_Destroy(&backdropAnim);
     PUZZLE_Exit();
 }
 
@@ -414,11 +416,14 @@ Unrounded MAHJONG_Length(float *vector)
 
 void MAHJONG_DestroyTile(Board *board, Tile *tile)
 {
-    if (tile && tile->present) {
+    if (tile && tile->front) {
         tile->box->visible = 0;
         PUZZLE3D_DestroyMaterial(tile->front);
         PUZZLE3D_DestroyMaterial(tile->sides);
-        board->remaining--;
+        tile->front = NULL;
+        tile->sides = NULL;
+        if (tile->present)
+            board->remaining--;
         tile->present = 0;
     }
 }

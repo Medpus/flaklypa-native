@@ -55,7 +55,7 @@ static void outtent_RightMouseDown(int hotspot, int x, int y);
 static void outtent_KeyPress(int key);
 static void outtent_Timer(int position, intptr_t timer);
 
-static Anim backdrop = {"", 0, 1};
+static Anim backdrop = {"backdrop2", 0, 1};
 static Anim bike = {"bike", 0, 1, 1, 0, 0, 491, 380};
 static Anim banana = {"banana", 0, 1, 1, 0, 0, 562, 476};
 static Anim paper = {"paper", 0, 1, 1, 0, 0, 506, 369};
@@ -187,7 +187,6 @@ static void outtent_Begin(intptr_t data)
 {
     int found;
 
-    backdrop.surface = SCENE_LoadSurface("backdrop2");
     MUSIC_Play("track9", 1);
     MUSIC_StartAmbient();
     if (!GAME_isOriginal)

@@ -556,6 +556,7 @@ static void synonym_Load(void)
         level->secondPoints = INI_GetInt(levelIni, "level", key, 0);
         synonym_FindWords(groups, level);
     }
+    INI_Free(levelIni);
 }
 
 static int synonym_CompareWords(const void *left, const void *right)

@@ -82,11 +82,17 @@ static Ini *credits;
 
 static int outro_HandleEvent(Event *event)
 {
+    int i;
+
     switch (event->type) {
     case EVENT_BEGIN_SCENE:
         outro_Begin(event->data);
         break;
     case EVENT_END_SCENE:
+        for (i = 0; i < LENGTH(lines); i++)
+            LABEL_Destroy(&lines[i]);
+        for (i = 0; i < LENGTH(fonts); i++)
+            BITFONT_Unload(&fonts[i]);
         INI_Free(credits);
         credits = NULL;
         break;

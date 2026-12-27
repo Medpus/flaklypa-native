@@ -23,6 +23,7 @@ Progress *PROGRESS_Create(int x, int y, int z, char *image, float value, int fla
     progress->bar = SCENE_LoadSurface(image);
     if (!progress->bar) {
         DEBUG_Warning("PROGRESS_Create:\n Failed to load bitmap");
+        free(progress);
         return NULL;
     }
     strcpy(progress->anim.name, "");
@@ -37,6 +38,7 @@ Progress *PROGRESS_Create(int x, int y, int z, char *image, float value, int fla
     progress->anim.surface = DRAW_CreateSurface(progress->width, progress->height);
     if (!progress->anim.surface) {
         DEBUG_Warning("PROGRESS_Create:\n Failed to create surface");
+        PROGRESS_Destroy(progress);
         return NULL;
     }
     if (flags & PROGRESS_VERTICAL)
@@ -54,6 +56,8 @@ void PROGRESS_Destroy(Progress *progress)
             SCENE_RemoveAnim(&progress->anim);
         if (progress->bar)
             WINDRAW_DestroySurface(progress->bar);
+        WINDRAW_DestroySurface(progress->anim.surface);
+        free(progress);
     }
 }
 

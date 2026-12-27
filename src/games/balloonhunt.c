@@ -1336,7 +1336,8 @@ static void balloonhunt_End(void)
     balloonhunt_FreeMap();
     balloonhunt_FreeBalloons();
     WINDRAW_DestroySurface(autopilotSign);
-    SOUND_Release(engine);
+    WINDRAW_DestroySurface(cursor);
+    SOUND_Destroy(engine);
     DRAW_SetMode(SCENE_WIDTH, SCENE_HEIGHT);
 }
 

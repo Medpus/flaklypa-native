@@ -691,7 +691,7 @@ static void textinvader_FreeWords(WordList *list)
 {
     int i;
 
-    for (i = 2; i < WORD_LENGTHS; i++)
+    for (i = 1; i < WORD_LENGTHS; i++)
         free(list->words[i]);
     free(list);
 }

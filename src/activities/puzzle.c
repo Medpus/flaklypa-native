@@ -351,7 +351,6 @@ static int removeDuration;
 static int soundFadingOut;
 static float progress;
 static Spline *spline;
-static unsigned short *overlayPixels;
 static int gameOver;
 static Atom *selectedAtom;
 static int maskWidth;
@@ -1441,7 +1440,8 @@ static void puzzle_DestroyAtom(AtomGame *game, Atom *atom)
             atom->next->previous = atom->previous;
         }
         PUZZLE3D_DestroyMaterial(atom->material);
-        SCENE_RemoveAnim(&atom->anim);
+        PUZZLE3D_DestroyMaterial(atom->innerMaterial);
+        LABEL_Destroy(&atom->anim);
         PUZZLE3D_Destroy(atom->scene);
         DRAW_GetSurfaceDesc(WINDRAW_GetBackBuffer(), &desc);
         if (desc.greenMask == GREEN_555 && atom->buffer) {
@@ -2364,7 +2364,6 @@ static void puzzle_Begin(intptr_t data)
     selectedAtom = NULL;
     game = NULL;
     mask = NULL;
-    overlayPixels = NULL;
     spline = NULL;
     spline = PUZZLE3D_CreateSpline(TRACK_KEYS);
     gameOver = 0;
@@ -2390,7 +2389,6 @@ static void puzzle_Begin(intptr_t data)
     overlay.flags = 0;
     overlay.hotspot = 0;
     SCENE_AddAnim(&overlay, OVERLAY_LEFT, OVERLAY_TOP, OVERLAY_Z);
-    overlayPixels = malloc(OVERLAY_WIDTH * OVERLAY_HEIGHT * sizeof(*overlayPixels));
     lidMoving = 0;
     lidOpen = 0;
     soundFading = 0;
@@ -2416,6 +2414,11 @@ static void puzzle_FillMask(int x, int y)
 static void puzzle_End(void)
 {
     puzzle_DestroyGame(game);
+    LABEL_Destroy(&overlay);
+    free(mask->pixels);
+    free(mask);
+    free(spline->keys);
+    free(spline);
     DRAW_DestroyFont(&textFont);
     DRAW_DestroyFont(&buttonFont);
     LABEL_Destroy(&scoreLabel);
@@ -2628,7 +2631,7 @@ static void puzzle_AnimFinished(Anim *anim)
         lidMoving = 0;
     }
     if (anim == &lid2) {
-        puzzle_DestroyGame(game);
+        puzzle_End();
         game = NULL;
         unused = 0;
         SCENE_RemoveAnim(anim);
@@ -2641,7 +2644,8 @@ static void puzzle_NewGame(void)
     if (game) {
         puzzle_DestroyGame(game);
     }
-    SCENE_AddAnim(&bottle, BOTTLE_LEFT, BOTTLE_TOP, BOTTLE_Z);
+    if (!SCENE_IsAdded(&bottle))
+        SCENE_AddAnim(&bottle, BOTTLE_LEFT, BOTTLE_TOP, BOTTLE_Z);
     game = puzzle_CreateGame();
     puzzle_AddScore(game, 0);
     lost = 0;

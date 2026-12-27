@@ -1082,7 +1082,9 @@ static void colorfill_InitBrushList(void)
         items[i] = row;
         values[i] = i;
     }
-    LISTBOX_Create(&brushList, (Rect *)&brushListRect, items, values, count, LISTBOX_SHARED_SURFACES);
+    LISTBOX_Create(&brushList, (Rect *)&brushListRect, items, values, count, 0);
+    free(items);
+    free(values);
     LISTBOX_SetHighlightColor(&brushList, HIGHLIGHT_COLOR);
 
     SLIDER_Init();
@@ -1206,6 +1208,7 @@ static void colorfill_DrawTool(int x, int y)
 static void colorfill_End(void)
 {
     colorfill_Save();
+    LISTBOX_Destroy(&brushList);
     INI_Free(canvases);
     INI_Free(brushes);
     DRAW_DestroyFont(&font);
