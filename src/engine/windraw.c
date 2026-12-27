@@ -222,8 +222,6 @@ static int windraw_CreatePrimarySurfaces(int width, int height, int mode, int me
     case SCREEN_FULLSCREEN:
         caps.dwCaps = DDSCAPS_BACKBUFFER;
         result = IDirectDrawSurface2_GetAttachedSurface(WINDRAW_screen.primary, &caps, &WINDRAW_screen.backBuffer);
-        if (result >= 0)
-            IDirectDrawSurface2_AddRef(WINDRAW_screen.backBuffer);
         break;
     }
     if (result < 0) {

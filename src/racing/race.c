@@ -1892,10 +1892,6 @@ static void race_HandicapCars(void)
 
 static void race_End(void)
 {
-    int i;
-
-    for (i = HUD_COUNT - 1; i >= 0; i--)
-        huds[i].car = NULL;
     race_Unload();
     CONFIG_DeleteUserKey(GAME_raceKey);
     if (raceTimer)
@@ -1919,6 +1915,17 @@ static void race_Unload(void)
             BITMAP_FreeSprite(pickupSprites[i]);
         BITMAP_FreeSprite(slotSprites[i]);
     }
+    for (i = 0; i < HUD_COUNT; i++) {
+        if (huds[i].car) {
+            race_StopMessage(&huds[i].map);
+            race_StopMessage(&huds[i].message);
+            race_StopMessage(&huds[i].item);
+            for (j = 0; j < RACE_setup->carCount; j++)
+                race_StopMessage(&huds[i].dots[j]);
+            race_DestroySurface(huds[i].item.surface);
+            huds[i].car = NULL;
+        }
+    }
     for (i = 0; i < RACE_setup->carCount; i++)
         race_FreeCar(RACE_drivers[i].car);
     for (i = 0; i < CAR_SAMPLES; i++) {
@@ -1935,16 +1942,7 @@ static void race_Unload(void)
     }
     for (i = 0; i < TRICK_TYPES; i++) {
         if (trickTypes[i].sound)
-            SOUND_Release(trickTypes[i].sound);
-    }
-    for (i = 0; i < HUD_COUNT; i++) {
-        if (huds[i].car) {
-            race_StopMessage(&huds[i].map);
-            race_StopMessage(&huds[i].message);
-            for (j = 0; j < RACE_setup->carCount; j++)
-                race_StopMessage(&huds[i].dots[j]);
-            race_DestroySurface(huds[i].item.surface);
-        }
+            SOUND_Destroy(trickTypes[i].sound);
     }
     race_FreeTrack(RACE_track);
     WINDRAW_DestroySurface(carSurface);
@@ -2003,7 +2001,7 @@ static void race_FreeCar(Car *car)
 {
     int i;
 
-    for (i = 0; i < RACE_CAR_IMAGES - 1; i++)
+    for (i = 0; i < RACE_CAR_IMAGES; i++)
         BITMAP_FreeSprite(car->images[i]);
     BITMAP_FreeSprite(car->shadow);
     for (i = 0; i < CAR_SOUNDS; i++) {
@@ -2020,10 +2018,8 @@ static void race_FreeItemSprites(void)
     int i;
 
     for (i = 0; i < ITEM_TYPES; i++) {
-        if (!itemTypes[i].sprite) {
-            BITMAP_FreeSprite(itemTypes[i].sprite);
-            itemTypes[i].sprite = NULL;
-        }
+        BITMAP_FreeSprite(itemTypes[i].sprite);
+        itemTypes[i].sprite = NULL;
     }
 }
 
