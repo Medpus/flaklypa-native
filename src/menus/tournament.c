@@ -7,6 +7,7 @@
 #include "dialogs/listdlg.h"
 #include "dialogs/msgdlg.h"
 #include "engine/bitfont.h"
+#include "engine/fixes.h"
 #include "engine/game.h"
 #include "engine/handler.h"
 #include "engine/ini.h"
@@ -352,8 +353,13 @@ static void tournament_LoadLists(void)
         PROFILE_GetVisit(game->name, &visit);
         sprintf(key, "state%d", i);
         visit.count = INI_GetInt(ini, "subgame", key, visit.count);
-        game->available = visit.count > 0;
-        subgameCount++;
+        if (FIXES_IsEnabled(FIX_TOURNAMENT_SETUP)) {
+            game->available = visit.count > 0;
+            subgameCount++;
+        } else if (visit.count > 0) {
+            game->available = 1;
+            subgameCount++;
+        }
     }
     INI_Free(ini);
     profileCount = PROFILE_Find(NULL, profiles, PROFILE_MAX_PROFILES);
@@ -372,12 +378,14 @@ static void tournament_LoadLists(void)
         TournamentPlayer *player = tournament.players[i];
         int j;
 
-        for (j = 0; j < profileCount; j++) {
-            if (!_strcmpi(player->name, profileNames[j]))
-                break;
+        if (FIXES_IsEnabled(FIX_TOURNAMENT_SETUP)) {
+            for (j = 0; j < profileCount; j++) {
+                if (!_strcmpi(player->name, profileNames[j]))
+                    break;
+            }
+            if (j == profileCount)
+                continue;
         }
-        if (j == profileCount)
-            continue;
         player->active = 1;
         player->surface = LISTBOX_CreateTextSurface(player->name, &size);
         tournament_DrawLevel(player, player->level);
@@ -386,7 +394,7 @@ static void tournament_LoadLists(void)
     for (i = 0; i < tournament.gameCount; i++) {
         Subgame *game = tournament.games[i];
 
-        if (game->available)
+        if (!FIXES_IsEnabled(FIX_TOURNAMENT_SETUP) || game->available)
             LISTBOX_AddText(&gameList, game->title, (intptr_t)game);
     }
 }
@@ -442,7 +450,7 @@ static void tournament_CreateButtons(void)
 
 static void tournament_End(void)
 {
-    if (!tournament.active && (tournament.playerCount || tournament.gameCount))
+    if (FIXES_IsEnabled(FIX_TOURNAMENT_SETUP) && !tournament.active && (tournament.playerCount || tournament.gameCount))
         tournament_SaveLists();
     LABEL_Destroy(&playersLabel);
     LABEL_Destroy(&gamesLabel);

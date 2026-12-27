@@ -1,6 +1,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include "engine/fixes.h"
 #include "engine/game.h"
 #ifdef FLAKLYPA_TOUCH
 #include "engine/handler.h"
@@ -10,6 +11,7 @@
 #include "launcher/instance.h"
 #include "launcher/profiles.h"
 #include "launcher/replacement.h"
+#include "launcher/settings.h"
 #include "launcher/startscreen.h"
 #include "platform/files.h"
 #include "platform/host.h"
@@ -40,12 +42,19 @@ static int main_ObserveDialog(Event *event)
 }
 #endif
 
+typedef enum {
+    MODE_SAVED,
+    MODE_ORIGINAL,
+    MODE_FIXES
+} RunMode;
+
 typedef struct {
     const char *user;
     const char *game;
     const char *scene;
     const char *const *imports;
     int importCount;
+    RunMode mode;
 } Options;
 
 static void main_SetDefaults(void)
@@ -78,8 +87,12 @@ static int main_ReadOptions(Options *options, int argc, char *argv[])
             if (*path || i + 1 == argc || !*argv[i + 1] || !SDL_strncmp(argv[i + 1], "--", 2))
                 return 0;
             *path = argv[++i];
+        } else if (!SDL_strcmp(argv[i], "--original") || !SDL_strcmp(argv[i], "--fixes")) {
+            if (options->mode)
+                return 0;
+            options->mode = !SDL_strcmp(argv[i], "--fixes") ? MODE_FIXES : MODE_ORIGINAL;
         } else if (!SDL_strcmp(argv[i], "--import")) {
-            if (options->game || *options->scene)
+            if (options->game || *options->scene || options->mode)
                 return 0;
             options->imports = (const char *const *)&argv[i + 1];
             options->importCount = argc - i - 1;
@@ -201,10 +214,14 @@ static void main_SelectScenes(const GameEdition *edition)
     GAME_sceneCount = count;
 }
 
-static int main_Play(const Options *options, const char *user, const char *game, const char *record, Replacement *files)
+static int main_Play(const Options *options, const char *user, const char *game, const char *record,
+    const char *settingsPath, Replacement *files)
 {
     char text[TEXT_SIZE];
     char profileRoot[PATH_SIZE];
+    LauncherSettings settings;
+    int fixes;
+    int before;
     int ready;
     int missing = options->game ? GAMEFILES_CountMissing(GAMEFILES_GetEdition(game), game, 0) : 0;
 
@@ -212,6 +229,9 @@ static int main_Play(const Options *options, const char *user, const char *game,
         SDL_snprintf(text, sizeof(text), "%d av spillfilene mangler i %s.", missing, game);
         return main_Fail(text, 1);
     }
+    SETTINGS_Load(settingsPath, &settings);
+    fixes = options->mode ? options->mode == MODE_FIXES : settings.fixes;
+    before = fixes;
     if (!WINDOW_Open()) {
         SDL_snprintf(text, sizeof(text), "Vinduet kunne ikke åpnes. (%s)", SDL_GetError());
         return main_Fail(text, 1);
@@ -224,11 +244,16 @@ static int main_Play(const Options *options, const char *user, const char *game,
         TOUCH_Open(touchPath);
     }
 #endif
-    ready = STARTSCREEN_Show(WINDOW_Get(), WINDOW_GetRenderer(), game, record, files, *options->scene != 0);
+    ready = STARTSCREEN_Show(WINDOW_Get(), WINDOW_GetRenderer(), game, record, files, *options->scene != 0, &fixes);
+    if (fixes != before) {
+        settings.fixes = fixes;
+        SETTINGS_Save(settingsPath, &settings);
+    }
     if (ready < 0)
         return main_Fail("Kunne ikke vise startvinduet.", 1);
     if (!ready)
         return 0;
+    FIXES_SetEnabled(fixes);
     if (GAMEFILES_GetEdition(game) == &GAMEFILES_original) {
         GAME_isOriginal = 1;
         main_SelectScenes(&GAMEFILES_original);
@@ -256,11 +281,12 @@ int main(int argc, char *argv[])
     char user[PATH_SIZE];
     char game[PATH_SIZE];
     char record[PATH_SIZE];
+    char settingsPath[PATH_SIZE];
     char text[TEXT_SIZE];
     int result;
 
     if (!main_ReadOptions(&options, argc, argv))
-        return main_Fail("Bruk flaklypa [--data mappe] [--game mappe] [scene] eller "
+        return main_Fail("Bruk flaklypa [--data mappe] [--game mappe] [--original | --fixes] [scene] eller "
                          "flaklypa [--data mappe] --import [kilder ...]",
             0);
     if (!main_FindDirectories(&options, user, game)) {
@@ -272,9 +298,10 @@ int main(int argc, char *argv[])
     if (!options.game && !REPLACEMENT_Recover(&files, game))
         return main_Fail(SDL_GetError(), !options.imports);
     SDL_snprintf(record, sizeof(record), "%s/checked.txt", user);
+    SDL_snprintf(settingsPath, sizeof(settingsPath), "%s/settings.txt", user);
     if (options.imports)
         return main_Import(&options, game, record);
-    result = main_Play(&options, user, game, record, options.game ? NULL : &files);
+    result = main_Play(&options, user, game, record, settingsPath, options.game ? NULL : &files);
 #ifdef FLAKLYPA_TOUCH
     TOUCH_Close();
 #endif

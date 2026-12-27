@@ -7,6 +7,7 @@
 #include "dialogs/hiscore.h"
 #include "dialogs/msgdlg.h"
 #include "engine/bitfont.h"
+#include "engine/fixes.h"
 #include "engine/game.h"
 #include "engine/handler.h"
 #include "engine/language.h"
@@ -107,7 +108,7 @@ static int tourneyscore_HandleEvent(Event *event)
         tourneyscore_KeyPress(event->position);
         break;
     case EVENT_SLIDER_CHANGE:
-        if (event->position == SLIDER_GAMES)
+        if (FIXES_IsEnabled(FIX_TOURNAMENT_SCORE) && event->position == SLIDER_GAMES)
             LISTBOX_SetTop(&gameList, event->hotspot);
         break;
     }
@@ -146,7 +147,11 @@ static void tourneyscore_Begin(intptr_t data)
             if (entry->score != best)
                 break;
             if (i > 0) {
-                if (i + 1 < count && totals[current].entries[i + 1].score == best)
+                int more = FIXES_IsEnabled(FIX_TOURNAMENT_SCORE)
+                    ? i + 1 < count && totals[current].entries[i + 1].score == best
+                    : i < count - 1;
+
+                if (more)
                     strcat(winners, LANGUAGE_GetText("tourneyscore:COMMA"));
                 else
                     strcat(winners, LANGUAGE_GetText("tourneyscore:AND"));

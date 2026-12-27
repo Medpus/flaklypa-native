@@ -13,6 +13,7 @@
 #include "engine/debug.h"
 #include "engine/draw.h"
 #include "engine/event.h"
+#include "engine/fixes.h"
 #include "engine/game.h"
 #include "engine/imgupdt.h"
 #include "engine/ini.h"
@@ -2348,7 +2349,7 @@ static int mountain_UpdateRider(void)
             if (rider->line->to->linkCount > 0) {
                 /* A few alternate paths lead back to the previous junction or to themselves. */
                 if (EVENT_GetTime() - rider->upTime < UP_TIME && rider->line->to->linkCount > 1
-                    && rider->line->to->out[1]->to->x > rider->line->to->x)
+                    && (!FIXES_IsEnabled(FIX_MOUNTAIN_LOOP) || rider->line->to->out[1]->to->x > rider->line->to->x))
                     rider->line = rider->line->to->out[1];
                 else
                     rider->line = rider->line->to->out[0];

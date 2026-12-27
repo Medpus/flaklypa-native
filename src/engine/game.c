@@ -14,6 +14,7 @@
 #include "engine/crypt.h"
 #include "engine/debug.h"
 #include "engine/event.h"
+#include "engine/fixes.h"
 #include "engine/imgupdt.h"
 #include "engine/joystick.h"
 #include "engine/language.h"
@@ -208,6 +209,8 @@ static int game_AbortSubgame(void)
 {
     int answer;
 
+    if (!FIXES_IsEnabled(FIX_TOURNAMENT_SETUP) && (!currentScene || currentScene->type != SCENE_SUBGAME))
+        return 0;
     if (TOURNAMENT_IsActive()) {
         TOURNAMENT_ConfirmAbort();
         return 1;

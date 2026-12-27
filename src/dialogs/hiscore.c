@@ -8,6 +8,7 @@
 #include "engine/array.h"
 #include "engine/bitfont.h"
 #include "engine/draw.h"
+#include "engine/fixes.h"
 #include "engine/game.h"
 #include "engine/handler.h"
 #include "engine/language.h"
@@ -270,11 +271,14 @@ static int hiscore_Award(int level, HiscoreEntry *entry, int *limits, int order)
     hiscore_Place(&ownTable, &allTable, &bestTable, entry, order);
     medal = hiscore_GetMedal(entry->score, order, limits);
     count = medal - ownTable.level;
-    if (count > 0)
+    if (count > 0) {
+        if (!FIXES_IsEnabled(FIX_SCORE_SAVE))
+            AWARDDLG_Show(AWARD_PARTS, NULL, NULL, noPrizes ? 0 : count, medal);
         ownTable.level = medal;
+    }
     if (ownTable.position >= 0)
         PROFILE_SetSectionHiscores(level, &ownTable);
-    if (count > 0)
+    if (count > 0 && FIXES_IsEnabled(FIX_SCORE_SAVE))
         AWARDDLG_Show(AWARD_PARTS, NULL, NULL, noPrizes ? 0 : count, medal);
     count = GAME_GetLowestLevel() - lowest;
     if (count > 0)

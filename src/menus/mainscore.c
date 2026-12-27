@@ -7,6 +7,7 @@
 #include "dialogs/help.h"
 #include "dialogs/hiscore.h"
 #include "engine/bitfont.h"
+#include "engine/fixes.h"
 #include "engine/game.h"
 #include "engine/handler.h"
 #include "engine/ini.h"
@@ -214,14 +215,16 @@ static int mainscore_LoadGames(void)
         game->version = INI_GetInt(ini, "subgame", key, 0);
         memset(&profileScores[count], 0, sizeof(profileScores[count]));
         HISCORE_Load(game->name, game->version, &profileScores[count], NULL, NULL, HISCORE_POINTS);
-        if (!profileScores[count].count) {
-            Visit visit;
+        if (FIXES_IsEnabled(FIX_MAINSCORE_VISITED)) {
+            if (!profileScores[count].count) {
+                Visit visit;
 
-            if (!PROFILE_GetVisit(game->name, &visit) || visit.count <= 0)
-                continue;
+                if (!PROFILE_GetVisit(game->name, &visit) || visit.count <= 0)
+                    continue;
+            }
+            HISCORE_Load(game->name, game->version, NULL, &globalScores[count], &unionScores[count], HISCORE_POINTS);
         }
-        HISCORE_Load(game->name, game->version, NULL, &globalScores[count], &unionScores[count], HISCORE_POINTS);
-        if (profileScores[count].count || globalScores[count].count) {
+        if (profileScores[count].count || (FIXES_IsEnabled(FIX_MAINSCORE_VISITED) && globalScores[count].count)) {
             Surface *row;
 
             sprintf(key, "name%d", i);
@@ -234,6 +237,9 @@ static int mainscore_LoadGames(void)
             mainscore_DrawMedal(row, profileScores[count].level);
             rows[count] = row;
             LISTBOX_Add(&gameList, row, (intptr_t)game);
+            if (!FIXES_IsEnabled(FIX_MAINSCORE_VISITED))
+                HISCORE_Load(game->name, game->version, NULL, &globalScores[count], &unionScores[count],
+                    HISCORE_POINTS);
             count++;
         }
     }

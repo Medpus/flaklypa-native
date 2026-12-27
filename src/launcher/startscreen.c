@@ -1,5 +1,6 @@
 #include "launcher/startscreen.h"
 
+#include "engine/fixes.h"
 #include "launcher/canvas.h"
 #include "launcher/drives.h"
 #include "launcher/gamefiles.h"
@@ -8,10 +9,11 @@
 
 #define TITLE "Flåklypa Grand Prix"
 #define MESSAGE_SIZE 5120
-#define MAX_BUTTONS 5
+#define MAX_BUTTONS 8
 #define MAX_PATHS 256
 #define WORKING_DELAY 50
 #define DISCS 2
+#define FIXES_PER_PAGE 3
 #define MARGIN 32
 #define INNER_WIDTH (CANVAS_WIDTH - 2 * MARGIN)
 #define FOOTER 253
@@ -29,11 +31,18 @@
 #define NO_PICKER_HINT "Filvelgeren kunne ikke åpnes. Slipp filene eller mappene i vinduet i stedet."
 #endif
 
+#ifdef FLAKLYPA_VERSION
+#define BRAND "Flåklypa Native " FLAKLYPA_VERSION
+#else
+#define BRAND "Flåklypa Native"
+#endif
+
 typedef enum {
     PAGE_INSTALL,
     PAGE_READY,
     PAGE_FILES,
-    PAGE_REPLACE
+    PAGE_REPLACE,
+    PAGE_FIXES
 } Page;
 
 typedef enum {
@@ -46,6 +55,11 @@ typedef enum {
     ACTION_MANAGE,
     ACTION_KEEP,
     ACTION_PLAY,
+    ACTION_MODE_FIXED,
+    ACTION_MODE_ORIGINAL,
+    ACTION_FIXES,
+    ACTION_PREV_PAGE,
+    ACTION_NEXT_PAGE,
     ACTION_HELP,
     ACTION_BACK,
     ACTION_DETAILS,
@@ -89,6 +103,8 @@ typedef struct {
     Page page;
     int canRetry;
     int startsWhenChecked;
+    int *fixes;
+    int fixPage;
     Action result;
 } Screen;
 
@@ -178,7 +194,15 @@ static void startscreen_Import(Screen *screen, const char *const *paths, int cou
 
 static int startscreen_CanChoose(const Screen *screen)
 {
-    return screen->files && screen->page != PAGE_READY && !screen->isChoosing && !screen->showsHelp && !screen->import;
+    return screen->files && screen->page != PAGE_READY && screen->page != PAGE_FIXES && !screen->isChoosing
+        && !screen->showsHelp && !screen->import;
+}
+
+static int startscreen_FixPageCount(void)
+{
+    int count = FIXES_GetCount();
+
+    return count > 0 ? (count + FIXES_PER_PAGE - 1) / FIXES_PER_PAGE : 1;
 }
 
 static void startscreen_UseSelection(Screen *screen, Selection *selection)
@@ -378,11 +402,40 @@ static void startscreen_Act(Screen *screen, Action action)
     case ACTION_DETAILS:
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, TITLE, screen->message, screen->window);
         break;
+    case ACTION_MODE_FIXED:
+    case ACTION_MODE_ORIGINAL:
+        if (screen->fixes)
+            *screen->fixes = action == ACTION_MODE_FIXED;
+        screen->notice = NULL;
+        break;
+    case ACTION_FIXES:
+        screen->page = PAGE_FIXES;
+        screen->fixPage = 0;
+        screen->hovered = ACTION_NONE;
+        screen->focused = ACTION_BACK;
+        break;
+    case ACTION_PREV_PAGE:
+        if (screen->fixPage > 0)
+            screen->fixPage--;
+        if (screen->fixPage == 0 && screen->focused == ACTION_PREV_PAGE)
+            screen->focused = startscreen_FixPageCount() > 1 ? ACTION_NEXT_PAGE : ACTION_BACK;
+        break;
+    case ACTION_NEXT_PAGE:
+        if (screen->fixPage + 1 < startscreen_FixPageCount())
+            screen->fixPage++;
+        if (screen->fixPage + 1 >= startscreen_FixPageCount() && screen->focused == ACTION_NEXT_PAGE)
+            screen->focused = screen->fixPage > 0 ? ACTION_PREV_PAGE : ACTION_BACK;
+        break;
     case ACTION_HELP:
     case ACTION_BACK:
         screen->hovered = ACTION_NONE;
-        screen->showsHelp = action == ACTION_HELP;
-        screen->focused = screen->showsHelp ? ACTION_BACK : screen->page == PAGE_READY ? ACTION_PLAY : ACTION_NONE;
+        if (action == ACTION_BACK && !screen->showsHelp && screen->page == PAGE_FIXES) {
+            screen->page = PAGE_READY;
+            screen->focused = ACTION_PLAY;
+        } else {
+            screen->showsHelp = action == ACTION_HELP;
+            screen->focused = screen->showsHelp ? ACTION_BACK : screen->page == PAGE_READY ? ACTION_PLAY : ACTION_NONE;
+        }
         break;
     case ACTION_QUIT:
         screen->result = ACTION_QUIT;
@@ -421,10 +474,23 @@ static void startscreen_PlaceButtons(Screen *screen)
         startscreen_AddButton(screen, ACTION_CANCEL, "Avbryt", 389, BUTTON_TOP, 131, BUTTON_HEIGHT);
         return;
     }
+    if (screen->page == PAGE_FIXES) {
+        int pages = startscreen_FixPageCount();
+
+        startscreen_AddButton(screen, ACTION_BACK, "Tilbake", 389, BUTTON_TOP, 131, BUTTON_HEIGHT);
+        if (pages > 1 && screen->fixPage + 1 < pages)
+            startscreen_AddButton(screen, ACTION_NEXT_PAGE, "Neste", 220, BUTTON_TOP, 78, BUTTON_HEIGHT);
+        if (pages > 1 && screen->fixPage > 0)
+            startscreen_AddButton(screen, ACTION_PREV_PAGE, "Forrige", 128, BUTTON_TOP, 84, BUTTON_HEIGHT);
+        return;
+    }
     if (screen->page == PAGE_READY) {
         startscreen_AddButton(screen, ACTION_PLAY, "Spill", 389, BUTTON_TOP, 131, BUTTON_HEIGHT);
         if (screen->files)
             startscreen_AddButton(screen, ACTION_MANAGE, "Spillfiler…", 260, BUTTON_TOP, 119, BUTTON_HEIGHT);
+        startscreen_AddButton(screen, ACTION_FIXES, "Se rettinger…", 394, 114, 126, 34);
+        startscreen_AddButton(screen, ACTION_MODE_ORIGINAL, "Original", MARGIN + 116, 114, 96, 34);
+        startscreen_AddButton(screen, ACTION_MODE_FIXED, "Forbedret", MARGIN, 114, 108, 34);
         return;
     }
     if (screen->canRetry) {
@@ -456,12 +522,16 @@ static void startscreen_DrawButton(const Screen *screen, const Button *button)
     int help = button->action == ACTION_HELP;
     int primary = button->action == ACTION_DIRECTORY || button->action == ACTION_PLAY
         || (button->action == ACTION_CHECK && screen->page != PAGE_FILES);
+    int isMode = button->action == ACTION_MODE_FIXED || button->action == ACTION_MODE_ORIGINAL;
+    int selected = isMode && screen->fixes
+        && ((button->action == ACTION_MODE_FIXED && *screen->fixes)
+            || (button->action == ACTION_MODE_ORIGINAL && !*screen->fixes));
     int focused = screen->focused == button->action && !screen->isChoosing;
     int hover = screen->hovered == button->action && !screen->isChoosing;
     int pressed = screen->pressed == button->action && hover;
-    SDL_Color text = primary ? white : ink;
-    SDL_Color fill = primary ? hover ? darkBlue : blue : hover ? lightBlue : white;
-    CanvasFont font = primary || help ? CANVAS_BOLD : CANVAS_REGULAR;
+    SDL_Color text = primary ? white : selected ? darkBlue : isMode && !hover ? muted : ink;
+    SDL_Color fill = primary ? hover ? darkBlue : blue : selected || hover ? lightBlue : white;
+    CanvasFont font = primary || help || selected ? CANVAS_BOLD : CANVAS_REGULAR;
     float x = r->x + r->w / 2;
     float y = r->y + r->h / 2;
 
@@ -475,6 +545,9 @@ static void startscreen_DrawButton(const Screen *screen, const Button *button)
         }
         if (primary) {
             CANVAS_Box(r->x, r->y, r->w, r->h, 6, fill);
+        } else if (selected) {
+            CANVAS_Box(r->x, r->y, r->w, r->h, 6, blue);
+            CANVAS_Box(r->x + 1.5f, r->y + 1.5f, r->w - 3, r->h - 3, 4.5f, fill);
         } else {
             CANVAS_Box(r->x, r->y, r->w, r->h, 6, hover ? blue : border);
             CANVAS_Box(r->x + 1, r->y + 1, r->w - 2, r->h - 2, 5, fill);
@@ -493,6 +566,8 @@ static void startscreen_DrawHeader(const Screen *screen)
         edition = "Vanlig utgave fra 2000 eller Gullutgave fra 2002";
     CANVAS_DrawIcon(30, 30, 46);
     CANVAS_Write(TITLE, 91, 28, CANVAS_BOLD, 21, ink);
+    CANVAS_Write(BRAND, CANVAS_WIDTH - MARGIN - CANVAS_GetTextWidth(BRAND, CANVAS_REGULAR, 12), 34, CANVAS_REGULAR, 12,
+        muted);
     CANVAS_Write(edition, 91, 57, CANVAS_REGULAR, 14, muted);
     CANVAS_Fill(MARGIN, 99, INNER_WIDTH, 1, divider);
 }
@@ -553,6 +628,37 @@ static void startscreen_DrawHelp(void)
     }
 }
 
+static void startscreen_DrawFixes(const Screen *screen)
+{
+    int total = FIXES_GetCount();
+    int pages = startscreen_FixPageCount();
+    int start = screen->fixPage * FIXES_PER_PAGE;
+    int end = SDL_min(start + FIXES_PER_PAGE, total);
+    float y = 94;
+    int i;
+
+    CANVAS_Write("Rettinger utover originalen", MARGIN, 23, CANVAS_BOLD, 20, ink);
+    CANVAS_Write("Gjelder i forbedret modus. Krasj- og lagringssikring er alltid på.", MARGIN, 53, CANVAS_REGULAR, 13,
+        muted);
+    CANVAS_Fill(MARGIN, 80, INNER_WIDTH, 1, divider);
+    for (i = start; i < end; i++) {
+        const GameFix *fix = FIXES_Get(i);
+        float next;
+
+        if (!fix)
+            continue;
+        CANVAS_Write(fix->area, MARGIN, y, CANVAS_BOLD, 13, ink);
+        next = CANVAS_WriteLines(fix->summary, 186, y, CANVAS_WIDTH - 186 - MARGIN, CANVAS_REGULAR, 13, muted);
+        y = SDL_max(next, y + 13 * CANVAS_LINE_HEIGHT) + 12;
+    }
+    if (pages > 1) {
+        char text[32];
+
+        SDL_snprintf(text, sizeof(text), "Side %d av %d", screen->fixPage + 1, pages);
+        CANVAS_Write(text, MARGIN, 284, CANVAS_REGULAR, 13, muted);
+    }
+}
+
 static void startscreen_DrawProgress(const Screen *screen)
 {
     float progress = screen->status.progress;
@@ -571,12 +677,34 @@ static void startscreen_DrawStatus(const Screen *screen)
 {
     const char *title = "Legg til spillfilene";
     const char *hint = DROP_HINT;
+    char modeText[128];
     Action action = screen->hovered ? screen->hovered : screen->focused;
 
     if (screen->page == PAGE_READY) {
-        title = "Klart til å spille";
-        hint = screen->notice;
-    } else if (screen->page == PAGE_FILES) {
+        int count = FIXES_GetCount();
+        int fixed = !screen->fixes || *screen->fixes;
+
+        if (screen->notice) {
+            hint = screen->notice;
+        } else if (action == ACTION_MANAGE) {
+            hint = "Kontroller spillfilene eller velg nye.";
+        } else if (action == ACTION_FIXES) {
+            hint = "Vis alle feilrettinger utover originalen.";
+        } else if (action == ACTION_MODE_FIXED) {
+            hint = "Spilles med rettinger av kjente feil fra originalen.";
+        } else if (action == ACTION_MODE_ORIGINAL) {
+            hint = "Spilles slik originalen oppførte seg, med kjente feil.";
+        } else if (fixed) {
+            SDL_snprintf(modeText, sizeof(modeText), "Forbedret modus: %d %s utover originalen.", count,
+                count == 1 ? "retting" : "rettinger");
+            hint = modeText;
+        } else {
+            hint = "Original modus: spilles slik originalen oppførte seg.";
+        }
+        CANVAS_WriteLines(hint, MARGIN, 158, INNER_WIDTH, CANVAS_REGULAR, 14, muted);
+        return;
+    }
+    if (screen->page == PAGE_FILES) {
         title = screen->warning ? "Ingen filer ble byttet." : "Spillfiler";
         hint = "Velg nye filer for å bytte. Lagrede spill beholdes.";
     } else if (screen->canRetry) {
@@ -626,6 +754,8 @@ static void startscreen_Draw(Screen *screen)
     CANVAS_Fill(-CANVAS_WIDTH, FOOTER, 3 * CANVAS_WIDTH, 1, divider);
     if (screen->showsHelp) {
         startscreen_DrawHelp();
+    } else if (screen->page == PAGE_FIXES) {
+        startscreen_DrawFixes(screen);
     } else {
         startscreen_DrawHeader(screen);
         if (screen->import)
@@ -703,7 +833,7 @@ static void startscreen_PressKey(Screen *screen, const SDL_KeyboardEvent *event)
     case SDLK_ESCAPE:
     case SDLK_AC_BACK:
         startscreen_Act(screen,
-            screen->showsHelp                                                  ? ACTION_BACK
+            (screen->showsHelp || screen->page == PAGE_FIXES)                  ? ACTION_BACK
                 : screen->import                                               ? ACTION_CANCEL
                 : (screen->page == PAGE_FILES || screen->page == PAGE_REPLACE) ? ACTION_KEEP
                                                                                : ACTION_QUIT);
@@ -786,7 +916,7 @@ static void startscreen_Run(Screen *screen)
 }
 
 int STARTSCREEN_Show(SDL_Window *window, SDL_Renderer *renderer, const char *directory, const char *record,
-    Replacement *files, int hasScene)
+    Replacement *files, int hasScene, int *fixes)
 {
     static Screen screen;
     SDL_RendererLogicalPresentation presentation;
@@ -810,6 +940,7 @@ int STARTSCREEN_Show(SDL_Window *window, SDL_Renderer *renderer, const char *dir
     screen.directory = directory;
     screen.record = record;
     screen.files = files;
+    screen.fixes = fixes;
     SDL_GetRenderLogicalPresentation(renderer, &width, &height, &presentation);
     SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
     SDL_GetWindowSize(window, &windowWidth, &windowHeight);
