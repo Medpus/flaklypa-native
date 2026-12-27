@@ -909,7 +909,6 @@ static void mountain_Begin(intptr_t data)
     maps = GAME_isOriginal ? NULL : INI_Load(SCENE_GetPath("maps.ini"));
     unused = 0;
     (void)unused;
-    BITFONT_Load(&font, "Amerigo BT_10_");
     loadedDifficulty = -1;
     loadedLevel = -1;
     difficulty = 1;
@@ -1810,7 +1809,7 @@ static void mountain_FreeLevel(void)
         if (level->vehicles[i].crashPlayer)
             PLAYER_Destroy(level->vehicles[i].crashPlayer);
         if (level->vehicles[i].sound)
-            SOUND_Release(level->vehicles[i].sound);
+            SOUND_Destroy(level->vehicles[i].sound);
     }
     if (level->vehicles)
         free(level->vehicles);
@@ -1886,7 +1885,7 @@ static void mountain_End(void)
         WINDRAW_DestroySurface(itemTypes[i].surface);
         SOUND_Destroy(itemTypes[i].sound);
     }
-    SOUND_Release(fanfare);
+    SOUND_Destroy(fanfare);
     if (collisionMap)
         free(collisionMap);
     collisionMap = NULL;
@@ -2347,7 +2346,9 @@ static int mountain_UpdateRider(void)
             break;
         case SIDE_AFTER:
             if (rider->line->to->linkCount > 0) {
-                if (EVENT_GetTime() - rider->upTime < UP_TIME && rider->line->to->linkCount > 1)
+                /* A few alternate paths lead back to the previous junction or to themselves. */
+                if (EVENT_GetTime() - rider->upTime < UP_TIME && rider->line->to->linkCount > 1
+                    && rider->line->to->out[1]->to->x > rider->line->to->x)
                     rider->line = rider->line->to->out[1];
                 else
                     rider->line = rider->line->to->out[0];
