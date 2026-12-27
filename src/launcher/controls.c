@@ -65,12 +65,12 @@ static const Tab tabs[] = {
         {{GAMEPAD_MOUSE_LEFT, "Peker venstre"}, {GAMEPAD_MOUSE_RIGHT, "Peker høyre"}, {GAMEPAD_MOUSE_UP, "Peker opp"},
             {GAMEPAD_MOUSE_DOWN, "Peker ned"}, {GAMEPAD_CLICK, "Klikk"}, {GAMEPAD_RIGHT_CLICK, "Høyreklikk"}}},
 #ifdef SDL_PLATFORM_ANDROID
-    {"Taster", "Gjelder når spillet ikke bruker knappen.", 4,
+    {"Taster", "Gjelder når spillet ikke bruker knappen.", 5,
 #else
-    {"Taster", "Gjelder når spillet ikke bruker knappen.", 3,
+    {"Taster", "Gjelder når spillet ikke bruker knappen.", 4,
 #endif
-        {{GAMEPAD_ESCAPE, "Tilbake (ESC)"}, {GAMEPAD_ENTER, "OK (ENTER)"}, {GAMEPAD_HELP, "Hjelp (F1)"},
-            {GAMEPAD_KEYBOARD, "Vis tastatur"}}},
+        {{GAMEPAD_ESCAPE, "Tilbake (ESC)"}, {GAMEPAD_ENTER, "OK (ENTER)"}, {GAMEPAD_SKIP, "Hopp over (mellomrom)"},
+            {GAMEPAD_HELP, "Hjelp (F1)"}, {GAMEPAD_KEYBOARD, "Vis tastatur"}}},
 };
 
 static const SDL_Color white = {255, 255, 255, 255};

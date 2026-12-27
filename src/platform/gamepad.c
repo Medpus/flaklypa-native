@@ -81,6 +81,7 @@ static const Command commands[GAMEPAD_COMMANDS] = {
     [GAMEPAD_RIGHT_CLICK] = {"right-click", {WEST, GAMEPAD_NONE, GAMEPAD_NONE}},
     [GAMEPAD_ESCAPE] = {"escape", {EAST, SDL_GAMEPAD_BUTTON_START, GAMEPAD_NONE}},
     [GAMEPAD_ENTER] = {"enter", {NORTH, GAMEPAD_NONE, GAMEPAD_NONE}},
+    [GAMEPAD_SKIP] = {"skip", {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, GAMEPAD_NONE, GAMEPAD_NONE}},
     [GAMEPAD_HELP] = {"help", {SDL_GAMEPAD_BUTTON_BACK, GAMEPAD_NONE, GAMEPAD_NONE}},
     [GAMEPAD_KEYBOARD] = {"keyboard", {SDL_GAMEPAD_BUTTON_LEFT_STICK, GAMEPAD_NONE, GAMEPAD_NONE}},
 };
@@ -147,7 +148,7 @@ static int gamepad_FindToken(const char *token)
     return GAMEPAD_NONE;
 }
 
-static void gamepad_ReadLine(char *line)
+static void gamepad_ReadLine(char *line, int isListed[GAMEPAD_COMMANDS])
 {
     char *rest = NULL;
     char *name = SDL_strtok_r(line, " =\t\r", &rest);
@@ -158,6 +159,7 @@ static void gamepad_ReadLine(char *line)
     for (i = 0; name && i < GAMEPAD_COMMANDS; i++) {
         if (SDL_strcmp(name, commands[i].name))
             continue;
+        isListed[i] = 1;
         for (slot = 0; slot < GAMEPAD_SLOTS; slot++)
             inputs[i][slot] = GAMEPAD_NONE;
         slot = 0;
@@ -171,8 +173,27 @@ static void gamepad_ReadLine(char *line)
     }
 }
 
+/* A command that is newer than the file keeps its standard inputs, but not those the player uses for something else. */
+static void gamepad_YieldInputs(int command, const int isListed[GAMEPAD_COMMANDS])
+{
+    int i, j, slot;
+
+    for (i = 0; i < GAMEPAD_COMMANDS; i++) {
+        if (!isListed[i] || gamepad_IsMenuCommand(i) != gamepad_IsMenuCommand(command))
+            continue;
+        for (j = 0; j < GAMEPAD_SLOTS; j++) {
+            for (slot = 0; slot < GAMEPAD_SLOTS; slot++) {
+                if (inputs[command][slot] == inputs[i][j])
+                    inputs[command][slot] = GAMEPAD_NONE;
+            }
+        }
+    }
+}
+
 static void gamepad_Load(void)
 {
+    int isListed[GAMEPAD_COMMANDS] = {0};
+    int i;
     char *text = SDL_LoadFile(filePath, NULL);
     char *rest = NULL;
     char *line;
@@ -180,8 +201,12 @@ static void gamepad_Load(void)
     if (!text)
         return;
     for (line = SDL_strtok_r(text, "\n", &rest); line; line = SDL_strtok_r(NULL, "\n", &rest))
-        gamepad_ReadLine(line);
+        gamepad_ReadLine(line, isListed);
     SDL_free(text);
+    for (i = 0; i < GAMEPAD_COMMANDS; i++) {
+        if (!isListed[i])
+            gamepad_YieldInputs(i, isListed);
+    }
 }
 
 int GAMEPAD_Save(void)
@@ -577,6 +602,8 @@ static int gamepad_GetKey(int command)
         return VK_ESCAPE;
     case GAMEPAD_ENTER:
         return VK_RETURN;
+    case GAMEPAD_SKIP:
+        return VK_SPACE;
     case GAMEPAD_HELP:
         return VK_F1;
     default:

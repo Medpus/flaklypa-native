@@ -29,7 +29,8 @@ Håndkontroller blir funnet når du kobler dem til, også mens spillet er i gang
 | X | Høyreklikk | Tut |
 | Y | OK (ENTER) | |
 | R2, L2 | | Gass, brems og rygg |
-| L1, R1 | R1 er klikk | Zoom, eller forrige og neste |
+| L1 | Hopp over samtaler og scener (mellomrom) | Zoom ut, eller forrige |
+| R1 | Klikk | Zoom inn, eller neste |
 | Start, Select | Tilbake (ESC), hjelp | Tilbake (ESC), hjelp |
 | R3, L3 | Klikk, vis tastatur (Android) | |
 
