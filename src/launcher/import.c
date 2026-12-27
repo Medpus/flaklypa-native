@@ -36,6 +36,7 @@ struct Import {
     int pathCount;
     Sources *sources;
     const GameEdition *edition;
+    int editionIdentified;
     CopyResult *installed;
     uint8_t *chunk;
     double progress;
@@ -361,21 +362,22 @@ const GameFile *IMPORT_SaveRecord(const char *directory, const char *path)
 }
 
 /* Keep the old file until a replacement has passed the check. */
-static int import_Check(Import *import)
+static int import_Check(Import *import, uint64_t remainingImages)
 {
-    uint64_t total = 0;
+    uint64_t total = remainingImages;
     int i;
 
     /* Each game file counts once, whether verified in place or copied from a CD. */
     for (i = 0; i < import->edition->count; i++)
         total += import->edition->files[i].size;
-    import->progressPerByte = 1.0 / total;
+    import->progressPerByte = (1.0 - import->progress) / total;
     for (i = 0; i < import->edition->count; i++) {
         const GameFile *file = &import->edition->files[i];
         char path[PATH_SIZE];
         CopyResult result = COPY_UNREADABLE;
         SDL_IOStream *stream;
 
+        import->installed[i] = COPY_NOT_FOUND;
         if (!GAMEFILES_IsInstalled(import->directory, file))
             continue;
         SDL_snprintf(path, sizeof(path), "%s/%s", import->directory, file->path);
@@ -405,6 +407,7 @@ static void import_SetEdition(Import *import, const GameEdition *edition)
     import->edition = edition;
     SDL_LockMutex(import->lock);
     import->status.edition = edition;
+    SDL_zeroa(import->status.verified);
     SDL_UnlockMutex(import->lock);
 }
 
@@ -424,6 +427,7 @@ static void import_FindSources(Import *import)
             break;
     }
     edition = SOURCES_GetEdition(import->sources);
+    import->editionIdentified = edition != NULL;
     import_SetEdition(import, edition ? edition : GAMEFILES_GetEdition(import->directory));
     SDL_LockMutex(import->lock);
     import->status.hasFoundFiles = SOURCES_GetCount(import->sources) > 0;
@@ -493,16 +497,30 @@ static int import_InstallEntry(Unpack *unpack, const GameFile *file, SDL_IOStrea
 static int import_ReadImage(Unpack *unpack, Disc *disc)
 {
     Import *import = unpack->import;
+    const GameEdition *edition = SOURCES_GetDiscEdition(disc);
     int i;
 
-    const GameEdition *edition = SOURCES_GetDiscEdition(disc);
-
     if (edition && edition != import->edition) {
-        if (unpack->hasFiles || SOURCES_GetCount(import->sources) || import->status.verified[0]
-            || import->status.verified[1])
+        uint64_t missing = 0;
+        int files = 0;
+
+        if (import->editionIdentified)
             return 1;
+        /* A partial install or loose tunes alone cannot identify the selected edition. */
         import_SetEdition(import, edition);
+        if (!import_Check(import, unpack->images))
+            return 0;
+        for (i = 0; i < edition->count; i++) {
+            if (import->installed[i] != COPY_DONE) {
+                missing += edition->files[i].size;
+                files++;
+            }
+        }
+        if (!import_HasSpace(import, missing, files))
+            return 0;
     }
+    if (edition)
+        import->editionIdentified = 1;
     import_SetState(import, IMPORT_COPYING);
     for (i = 0; i < import->edition->count; i++) {
         const GameFile *file = &import->edition->files[i];
@@ -613,7 +631,7 @@ static int import_Unpack(Unpack *unpack, uint64_t missing)
         for (i = 0; (path = SOURCES_GetArchive(import->sources, i)) != NULL; i++) {
             PACKED_Visit(path, &import->isCancelled, import_UnpackEntry, unpack, unpack->problem,
                 sizeof(unpack->problem));
-            if (SDL_GetAtomicInt(&import->isCancelled) || import->status.state == IMPORT_NOT_SAVED)
+            if (SDL_GetAtomicInt(&import->isCancelled) || import->status.state >= IMPORT_DONE)
                 return 0;
         }
     }
@@ -694,7 +712,7 @@ static int SDLCALL import_Run(void *data)
     Import *import = data;
 
     import_FindSources(import);
-    if (!import_Check(import))
+    if (!import_Check(import, 0))
         return 0;
     if (!import_CopyMissing(import)) {
         if (SDL_GetAtomicInt(&import->isCancelled))

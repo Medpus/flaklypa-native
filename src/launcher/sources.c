@@ -1,5 +1,6 @@
 #include "launcher/sources.h"
 
+#include "launcher/packed.h"
 #include "platform/files.h"
 
 #define MAX_DEPTH 3
@@ -20,6 +21,7 @@ struct Sources {
     char *archives[MAX_SOURCES];
     int archiveCount;
     int hasTorrent;
+    int findingOtherDisc;
     Uint8 *matches;
     char problem[SOURCES_PROBLEM_SIZE];
 };
@@ -35,7 +37,7 @@ static const char *const gameDirectories[] = {"data", "data1", "data2", "data3",
 static const char *const archiveExtensions[] = {".tar", ".gz", ".xz", ".bz2", ".zst"};
 static const char *const partialExtensions[] = {".part", ".!qb", ".!ut", ".!bt", ".crdownload", ".download"};
 
-static void sources_VisitDirectory(Sources *sources, const char *path, int depth);
+static void sources_VisitDirectory(Sources *sources, const char *path, int depth, int holdsGame);
 
 static int sources_IsSeparator(char c)
 {
@@ -157,29 +159,37 @@ int SOURCES_HasFile(const Sources *sources, const GameFile *file)
     return entry && (sources->matches[entry - GAMEFILES_list] & MATCH_DIRECT);
 }
 
-const GameEdition *SOURCES_GetDiscEdition(Disc *disc)
+static const GameEdition *sources_GetSourceEdition(const Source *source)
 {
-    Source source = {NULL, disc};
     int i;
 
-    for (i = 0; i < GAMEFILES_original.count; i++) {
-        const GameFile *file = &GAMEFILES_original.files[i];
+    for (i = 0; i < GAMEFILES_count; i++) {
+        const GameFile *file = &GAMEFILES_list[i];
+        const GameFile *original;
         SDL_IOStream *stream;
         Sint64 size;
 
         if (!SDL_strstr(file->path, ".bin"))
             continue;
-        stream = sources_OpenFile(&source, file);
+        stream = sources_OpenFile(source, file);
         if (!stream)
             continue;
         size = SDL_GetIOSize(stream);
         SDL_CloseIO(stream);
         if (size == file->size)
-            return &GAMEFILES_original;
-        if (size == GAMEFILES_Find(&GAMEFILES_gold, file->path)->size)
             return &GAMEFILES_gold;
+        original = GAMEFILES_Find(&GAMEFILES_original, file->path);
+        if (original && size == original->size)
+            return &GAMEFILES_original;
     }
     return NULL;
+}
+
+const GameEdition *SOURCES_GetDiscEdition(Disc *disc)
+{
+    Source source = {NULL, disc};
+
+    return sources_GetSourceEdition(&source);
 }
 
 const GameEdition *SOURCES_GetEdition(const Sources *sources)
@@ -220,6 +230,15 @@ static int sources_AddSource(Sources *sources, const char *directory, Disc *disc
 
     source.directory = directory ? SDL_strdup(directory) : NULL;
     source.disc = disc;
+    if (sources->findingOtherDisc && (disc || source.directory)) {
+        const GameEdition *edition = sources_GetSourceEdition(&source);
+
+        if (edition != &GAMEFILES_gold) {
+            /* Skip a different edition's Data folder so its .bin files aren't opened as CD images. */
+            sources_Close(&source);
+            return edition != NULL;
+        }
+    }
     if (sources->count < MAX_SOURCES && (disc || source.directory) && sources_HoldsGame(sources, &source)) {
         sources->list[sources->count++] = source;
         return 1;
@@ -233,7 +252,7 @@ static void sources_AddImage(Sources *sources, const char *path, const char *nam
     char missing[NAME_SIZE];
     Disc *disc = DISC_Open(path, missing, sizeof(missing));
 
-    if (!disc && !*sources->problem) {
+    if (!disc && !sources->findingOtherDisc && !*sources->problem) {
         if (*missing)
             SDL_snprintf(sources->problem, sizeof(sources->problem), "Fant ikke %s. Legg den i samme mappe som %s.",
                 missing, name);
@@ -242,6 +261,14 @@ static void sources_AddImage(Sources *sources, const char *path, const char *nam
                 name);
     }
     sources_AddSource(sources, NULL, disc);
+}
+
+static int sources_FindGoldEntry(void *data, const PackedEntry *entry)
+{
+    int *found = data;
+
+    *found = !entry->file || (entry->size == entry->file->size && SDL_strstr(entry->file->path, ".bin"));
+    return !*found;
 }
 
 static void sources_AddArchive(Sources *sources, const char *path)
@@ -253,6 +280,14 @@ static void sources_AddArchive(Sources *sources, const char *path)
             return;
     }
     if (i < MAX_SOURCES) {
+        if (sources->findingOtherDisc) {
+            char problem[SOURCES_PROBLEM_SIZE] = {0};
+            int found = 0;
+
+            PACKED_Visit(path, sources->isCancelled, sources_FindGoldEntry, &found, problem, sizeof(problem));
+            if (!found)
+                return;
+        }
         sources->archives[i] = SDL_strdup(path);
         if (sources->archives[i])
             sources->archiveCount++;
@@ -303,7 +338,7 @@ static SDL_EnumerationResult SDLCALL sources_VisitEntry(void *data, const char *
                 return SDL_ENUM_CONTINUE;
         }
         if (visit->depth < MAX_DEPTH)
-            sources_VisitDirectory(visit->sources, path, visit->depth + 1);
+            sources_VisitDirectory(visit->sources, path, visit->depth + 1, -1);
     } else if (DISC_IsImageName(name) && !DISC_IsInstallerLayout(name, info.size)) {
         sources_AddImage(visit->sources, path, name);
     } else if (sources_CanUnpack(name)) {
@@ -314,13 +349,13 @@ static SDL_EnumerationResult SDLCALL sources_VisitEntry(void *data, const char *
     return SDL_ENUM_CONTINUE;
 }
 
-static void sources_VisitDirectory(Sources *sources, const char *path, int depth)
+static void sources_VisitDirectory(Sources *sources, const char *path, int depth, int holdsGame)
 {
     Visit visit;
 
     visit.sources = sources;
     visit.depth = depth;
-    visit.holdsGame = -1;
+    visit.holdsGame = holdsGame;
     SDL_EnumerateDirectory(path, sources_VisitEntry, &visit);
 }
 
@@ -360,12 +395,25 @@ static void sources_FindRoot(char path[PATH_SIZE])
 static void sources_AddDirectory(Sources *sources, const char *path)
 {
     char root[PATH_SIZE];
+    int i;
 
     SDL_strlcpy(root, path, sizeof(root));
     sources_FindRoot(root);
-    if (SDL_strcmp(root, path) && sources_AddSource(sources, root, NULL))
+    if (!SDL_strcmp(root, path) || !sources_AddSource(sources, root, NULL)) {
+        sources_VisitDirectory(sources, path, 0, -1);
         return;
-    sources_VisitDirectory(sources, path, 0);
+    }
+    /* Look for the other Gold CD beside Data without switching to a nearby 2000 copy. */
+    if (sources->count != 1 || sources->archiveCount || SOURCES_GetEdition(sources) != &GAMEFILES_gold)
+        return;
+    for (i = 0; i < GAMEFILES_count; i++) {
+        if (!(sources->matches[i] & MATCH_GOLD)) {
+            sources->findingOtherDisc = 1;
+            sources_VisitDirectory(sources, root, 0, 1);
+            sources->findingOtherDisc = 0;
+            break;
+        }
+    }
 }
 
 static void sources_AddFile(Sources *sources, char path[PATH_SIZE], Uint64 size)
