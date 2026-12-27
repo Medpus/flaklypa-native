@@ -16,8 +16,6 @@ Spillfilene følger ikke med. Steam-utgaven støttes ikke.
 Programmet kjenner igjen utgaven. Neste gang holder det å velge «Spill».
 Du kan bytte utgave via «Spillfiler…». Hver utgave har egne lagrede spill.
 
-Takk til Hawkling for arbeidet med å bevare spillet gjennom [Flåklypa Grand Prix Preservation Project](https://github.com/Hawkling/Flaklypa_Grand_Prix_2000-2002_Preservation_Project).
-
 ## Rettigheter og ansvar
 
 Dette er et uavhengig fanprosjekt uten tilknytning til rettighetshaverne. Bruk bare egne spillfiler du har rett til å bruke.
