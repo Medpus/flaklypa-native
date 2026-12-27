@@ -52,7 +52,12 @@ public class FlaklypaActivity extends SDLActivity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        if (mBrokenLibraries || Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+        if (mBrokenLibraries)
+            return;
+        /* Gamepads move the focus of the system, which would put a frame around the picture. */
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+            mSurface.setDefaultFocusHighlightEnabled(false);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
             return;
         /* The game makes room for the keyboard itself. Older systems move the whole picture instead. */
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);

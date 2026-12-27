@@ -29,6 +29,7 @@
 #include "gui/label.h"
 #include "gui/subtitle.h"
 #include "menus/tournament.h"
+#include "platform/gamepad.h"
 #include "platform/touch.h"
 #include "racing/race.h"
 
@@ -178,6 +179,7 @@ void GAME_StartScene(char *name, intptr_t data)
         GAME_EndScene();
         currentScene = scene;
         TOUCH_SetScene(currentScene->name);
+        GAMEPAD_SetScene(currentScene->name);
         game_LoadPackage(name);
         SCENE_Begin(currentScene);
         MOUSE_SetAutoHide(currentScene->flags & SCENE_HIDES_CURSOR);
@@ -192,6 +194,7 @@ void GAME_EndScene(void)
 {
     if (currentScene) {
         TOUCH_SetScene(NULL);
+        GAMEPAD_SetScene(NULL);
         EVENT_EndScene();
         SCENE_End();
         currentScene = NULL;
@@ -581,6 +584,7 @@ void GAME_Login(char *name)
 
 void GAME_SetInProgress(int isInProgress)
 {
+    GAMEPAD_SetInProgress(isInProgress);
     inProgress = isInProgress;
 }
 

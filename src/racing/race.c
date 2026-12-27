@@ -29,6 +29,7 @@
 #include "engine/windraw.h"
 #include "gui/label.h"
 #include "gui/progress.h"
+#include "platform/gamepad.h"
 #include "racing/collision.h"
 #include "racing/path.h"
 #include "racing/racemenu.h"
@@ -3122,12 +3123,30 @@ static void race_UpdateTrick(Car *car)
     }
 }
 
+/* A gamepad needs no setup and works along with the keyboard, unless the player has chosen it as a joystick. */
+static int race_IsGamepadDown(const Driver *driver, GamepadCommand command)
+{
+    return driver->controls->device == JOYSTICK_KEYBOARD
+        && GAMEPAD_IsDown(command, (int)(driver - RACE_drivers), RACE_setup->mode == RACE_SPLIT_SCREEN ? 2 : 1);
+}
+
 static void race_ReadControls(Driver *driver)
 {
-    int accelerate = JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->accelerate);
-    int reverse = JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->reverse);
-    int left = JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->left);
-    int right = JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->right);
+    int throttle = race_IsGamepadDown(driver, GAMEPAD_ACCELERATE);
+    int accelerate = JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->accelerate) || throttle
+        || race_IsGamepadDown(driver, GAMEPAD_UP);
+    /* A stick that steers can point a little down, which is not meant as braking. */
+    int pull = race_IsGamepadDown(driver, GAMEPAD_DOWN) && !throttle;
+    int reverse = JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->reverse) || pull
+        || race_IsGamepadDown(driver, GAMEPAD_BRAKE);
+    int left = JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->left)
+        || race_IsGamepadDown(driver, GAMEPAD_LEFT);
+    int right = JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->right)
+        || race_IsGamepadDown(driver, GAMEPAD_RIGHT);
+    int trick = JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->trick)
+        || race_IsGamepadDown(driver, GAMEPAD_ACTION);
+    int horn = JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->horn)
+        || race_IsGamepadDown(driver, GAMEPAD_HORN);
 
     if (raceState == STATE_COUNTDOWN) {
         Car *car = driver->car;
@@ -3138,9 +3157,9 @@ static void race_ReadControls(Driver *driver)
             race_UpdateRevs(car, 0, 1, 0, 0.0f);
         return;
     }
-    if (JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->trick))
+    if (trick)
         race_UseTrick(driver->car);
-    if (JOYSTICK_IsPressed(driver->controls->joystick, driver->controls->horn))
+    if (horn)
         RACE_PlayCarSound(driver->car, CAR_SOUND_HORN);
     else
         race_StopCarSound(driver->car, CAR_SOUND_HORN);

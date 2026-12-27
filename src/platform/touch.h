@@ -20,9 +20,13 @@ void TOUCH_SetScene(const char *name);
 
 /* Dialogs only need the mouse, so the buttons make way for them. A dialog can open another one. */
 void TOUCH_SetDialog(int isOpen);
+int TOUCH_HasDialog(void);
+
+/* The buttons are also in the way of those who play with a gamepad. They return when the screen is touched. */
+void TOUCH_SetGamepad(int isUsed);
 
 /* The position of the finger is in parts of the window, and width and height are the size of the window. Fingers on
-   buttons press keys through WINDOW_PressTouchKey. */
+   buttons press keys through WINDOW_PressKey. */
 TouchAction TOUCH_HandleFinger(const SDL_TouchFingerEvent *finger, float width, float height);
 void TOUCH_ReleaseAll(void);
 int TOUCH_IsKeyDown(int key);

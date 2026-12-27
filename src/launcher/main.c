@@ -9,6 +9,7 @@
 #include "launcher/replacement.h"
 #include "launcher/startscreen.h"
 #include "platform/files.h"
+#include "platform/gamepad.h"
 #include "platform/registry.h"
 #include "platform/window.h"
 #include "platform/windows.h"
@@ -185,6 +186,7 @@ static int main_Play(const Options *options, const char *user, const char *game,
 {
     char text[TEXT_SIZE];
     char profileRoot[PATH_SIZE];
+    char choices[PATH_SIZE];
     int ready;
     int missing = options->game ? GAMEFILES_CountMissing(GAMEFILES_GetEdition(game), game, 0) : 0;
 
@@ -196,6 +198,8 @@ static int main_Play(const Options *options, const char *user, const char *game,
         SDL_snprintf(text, sizeof(text), "Vinduet kunne ikke åpnes. (%s)", SDL_GetError());
         return main_Fail(text, 1);
     }
+    SDL_snprintf(choices, sizeof(choices), "%s/gamepad.txt", user);
+    GAMEPAD_Open(choices);
     ready = STARTSCREEN_Show(WINDOW_Get(), WINDOW_GetRenderer(), game, record, files, *options->scene != 0);
     if (ready < 0)
         return main_Fail("Kunne ikke vise startvinduet.", 1);
@@ -244,6 +248,7 @@ int main(int argc, char *argv[])
     if (options.imports)
         return main_Import(&options, game, record);
     result = main_Play(&options, user, game, record, options.game ? NULL : &files);
+    GAMEPAD_Close();
     WINDOW_Close();
     SDL_Quit();
     return result;

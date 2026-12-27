@@ -3,6 +3,7 @@
 #include <stddef.h>
 
 #include "engine/platform.h"
+#include "platform/gamepad.h"
 
 #define THRESHOLD 0x18
 #define AXIS_LOW 0x7fff
@@ -17,15 +18,12 @@ static int joystick_IsKeyDown(int key);
 
 int JOYSTICK_Init(void *instance, void *window)
 {
-    JOYINFO info;
     int i;
 
     if (!joyGetNumDevs())
         return 1;
     for (i = 0; i < JOYSTICK_COUNT; i++) {
-        joysticks[i].connected = joyGetPos(i, &info) == JOYERR_NOERROR;
-        if (joysticks[i].connected)
-            joySetThreshold(i, THRESHOLD);
+        joySetThreshold(i, THRESHOLD);
         joysticks[i].id = i;
     }
     return 1;
@@ -43,9 +41,11 @@ Joystick *JOYSTICK_GetKeyboard(void)
 
 Joystick *JOYSTICK_Get(int index)
 {
-    if (index < JOYSTICK_COUNT && joysticks[index].connected)
-        return &joysticks[index];
-    return NULL;
+    if (index >= JOYSTICK_COUNT)
+        return NULL;
+    /* It can be connected at any time, also after the race has been set up. */
+    joysticks[index].connected = GAMEPAD_Get(index) != NULL;
+    return &joysticks[index];
 }
 
 int JOYSTICK_IsPressed(Joystick *joystick, int input)

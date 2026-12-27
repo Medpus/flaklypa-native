@@ -80,6 +80,7 @@ static Button buttons[MAX_BUTTONS];
 static int buttonCount;
 static int isHidden;
 static int dialogCount;
+static int usesGamepad;
 static float placedWidth;
 static float placedHeight;
 
@@ -110,6 +111,19 @@ void TOUCH_SetDialog(int isOpen)
     placedWidth = 0;
 }
 
+int TOUCH_HasDialog(void)
+{
+    return dialogCount > 0;
+}
+
+void TOUCH_SetGamepad(int isUsed)
+{
+    if (usesGamepad == isUsed)
+        return;
+    usesGamepad = isUsed;
+    placedWidth = 0;
+}
+
 static void touch_AddButton(int key, Symbol symbol, const char *text, float x, float y, float radius)
 {
     Button *button = &buttons[buttonCount++];
@@ -137,7 +151,7 @@ static void touch_PlaceButtons(float width, float height)
     placedWidth = width;
     placedHeight = height;
     buttonCount = 0;
-    if (!layout || dialogCount)
+    if (!layout || dialogCount || usesGamepad)
         return;
     /* The corners at the top hold the help and exit buttons of the game. */
     if (layout->needsKeyboard) {
@@ -198,7 +212,7 @@ static void touch_Press(Button *button, SDL_FingerID finger)
         return;
     button->finger = finger;
     if (button->key > 0)
-        WINDOW_PressTouchKey(button->key, 1);
+        WINDOW_PressKey(button->key, 1);
 }
 
 static void touch_Release(Button *button)
@@ -207,7 +221,7 @@ static void touch_Release(Button *button)
 
     button->finger = 0;
     if (key > 0) {
-        WINDOW_PressTouchKey(key, 0);
+        WINDOW_PressKey(key, 0);
     } else if (key == KEY_TOGGLE) {
         isHidden = !isHidden;
         placedWidth = 0;
@@ -222,7 +236,7 @@ void TOUCH_ReleaseAll(void)
 
     for (i = 0; i < buttonCount; i++) {
         if (buttons[i].finger && buttons[i].key > 0)
-            WINDOW_PressTouchKey(buttons[i].key, 0);
+            WINDOW_PressKey(buttons[i].key, 0);
         buttons[i].finger = 0;
     }
 }
@@ -261,6 +275,8 @@ TouchAction TOUCH_HandleFinger(const SDL_TouchFingerEvent *finger, float width, 
     float y = finger->y * height;
     Button *button;
 
+    if (finger->type == SDL_EVENT_FINGER_DOWN)
+        TOUCH_SetGamepad(0);
     touch_PlaceButtons(width, height);
     button = touch_FindFinger(finger->fingerID);
     switch (finger->type) {

@@ -1,5 +1,6 @@
 #include <SDL3/SDL.h>
 
+#include "platform/gamepad.h"
 #include "platform/windows.h"
 
 #define JOYSTICKS 2
@@ -7,26 +8,11 @@
 #define BUTTONS 4
 #define JOYERR_UNPLUGGED 167
 
-static SDL_Gamepad *gamepads[JOYSTICKS];
-
-static void joystick_Open(void)
-{
-    int count = 0;
-    int i;
-    SDL_JoystickID *ids;
-
-    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD))
-        return;
-    ids = SDL_GetGamepads(&count);
-    for (i = 0; i < SDL_min(count, JOYSTICKS); i++)
-        gamepads[i] = SDL_OpenGamepad(ids[i]);
-    SDL_free(ids);
-}
+/* The game takes the smallest movement for a direction, and sticks do not rest exactly in the middle. */
+#define DEAD_ZONE 12000
 
 UINT joyGetNumDevs(void)
 {
-    if (!SDL_WasInit(SDL_INIT_GAMEPAD))
-        joystick_Open();
     return JOYSTICKS;
 }
 
@@ -37,22 +23,25 @@ MMRESULT joySetThreshold(UINT joystick, UINT threshold)
 
 static UINT joystick_GetAxis(SDL_Gamepad *gamepad, SDL_GamepadAxis axis, SDL_GamepadButton low, SDL_GamepadButton high)
 {
+    int value = SDL_GetGamepadAxis(gamepad, axis);
+
     if (SDL_GetGamepadButton(gamepad, low))
         return 0;
     if (SDL_GetGamepadButton(gamepad, high))
         return UINT16_MAX;
-    return SDL_GetGamepadAxis(gamepad, axis) + AXIS_CENTER;
+    return SDL_abs(value) < DEAD_ZONE ? AXIS_CENTER : value + AXIS_CENTER;
 }
 
 MMRESULT joyGetPos(UINT joystick, JOYINFO *info)
 {
     static const SDL_GamepadButton buttons[BUTTONS] = {
         SDL_GAMEPAD_BUTTON_SOUTH, SDL_GAMEPAD_BUTTON_EAST, SDL_GAMEPAD_BUTTON_WEST, SDL_GAMEPAD_BUTTON_NORTH};
-    SDL_Gamepad *gamepad = gamepads[joystick];
+    SDL_Gamepad *gamepad = GAMEPAD_Get(joystick);
     int i;
 
     if (!SDL_GamepadConnected(gamepad))
         return JOYERR_UNPLUGGED;
+    GAMEPAD_SetRead(joystick);
     info->wXpos =
         joystick_GetAxis(gamepad, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_BUTTON_DPAD_LEFT, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
     info->wYpos =

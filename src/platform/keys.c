@@ -1,5 +1,6 @@
 #include "platform/keys.h"
 
+#include "platform/gamepad.h"
 #include "platform/touch.h"
 #include "platform/windows.h"
 
@@ -84,7 +85,7 @@ short GetAsyncKeyState(int key)
     int count, i;
     const bool *pressed = SDL_GetKeyboardState(&count);
 
-    if (TOUCH_IsKeyDown(key))
+    if (TOUCH_IsKeyDown(key) || GAMEPAD_IsKeyDown(key))
         return (short)KEY_DOWN_MASK;
     for (i = 0; i < count; i++) {
         if (pressed[i] && KEYS_GetCode(i, SDL_GetKeyFromScancode(i, SDL_KMOD_NONE, true), modifiers) == key)

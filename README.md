@@ -16,9 +16,32 @@ Spillfilene følger ikke med. Steam-utgaven støttes ikke.
 Programmet kjenner igjen utgaven. Neste gang holder det å velge «Spill».
 Du kan bytte utgave via «Spillfiler…». Hver utgave har egne lagrede spill.
 
-## Android-nettbrett
+## Håndkontroll
 
-Appen kjører på nettbrett med Android 5 eller nyere. Den inneholder ingen spillfiler, så du velger dem etter installasjonen.
+Håndkontroller blir funnet når du kobler dem til, også mens spillet er i gang. Dette er oppsettet fra starten av:
+
+| Knapp | I menyer og rom | Mens du spiller |
+| --- | --- | --- |
+| Venstre spak, D-pad | Flytt pekeren | Styr |
+| Høyre spak | Flytt pekeren | Flytt pekeren |
+| A | Klikk | Triks, hopp og skyt |
+| B | Tilbake (ESC) | Brems og rygg |
+| X | Høyreklikk | Tut |
+| Y | OK (ENTER) | |
+| R2, L2 | | Gass, brems og rygg |
+| L1, R1 | R1 er klikk | Zoom, eller forrige og neste |
+| Start, Select | Tilbake (ESC), hjelp | Tilbake (ESC), hjelp |
+| R3, L3 | Klikk, vis tastatur (Android) | |
+
+Knapper som et spill ikke bruker, gjør det samme som i menyene.
+Velg «Håndkontroll…» i startvinduet for å bytte knapper. Hver handling kan ha opptil tre knapper. Trykk på et felt og så
+på knappen du vil bruke. X tømmer feltet, og «Nullstill alle» henter tilbake oppsettet over.
+
+Er dere to i bilracet eller flere i Bugzzz, får hver spiller sin egen håndkontroll i den rekkefølgen de ble koblet til.
+
+## Android-nettbrett og håndholdte konsoller
+
+Appen kjører på nettbrett og håndholdte konsoller, som Retroid Pocket, med Android 5 eller nyere. Den inneholder ingen spillfiler, så du velger dem etter installasjonen.
 
 1. Kopier CD-filene eller et installert spill til nettbrettet, for eksempel med en USB-kabel.
    Legg dem i en egen mappe. Android lar ingen app få tilgang til selve Nedlastinger.
@@ -26,7 +49,7 @@ Appen kjører på nettbrett med Android 5 eller nyere. Den inneholder ingen spil
 3. Trykk på «Velg mappe» eller «Velg filer» og velg spillfilene. De kopieres inn i appen, så originalene kan slettes etterpå.
 
 Du peker og drar med fingeren. Et trykk med en finger til samtidig er høyre musetast, og tilbakeknappen er ESC.
-Spill som trenger tastatur, får knapper på skjermen. «SKJUL» tar dem bort. Du kan også koble til tastatur, mus eller håndkontroll.
+Spill som trenger tastatur, får knapper på skjermen. «SKJUL» tar dem bort, og de forsvinner når du bruker en håndkontroll. Du kan også koble til tastatur og mus.
 
 ### Bygge APK-en
 

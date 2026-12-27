@@ -1,6 +1,7 @@
 #include "platform/window.h"
 
 #include "platform/audio.h"
+#include "platform/gamepad.h"
 #include "platform/keys.h"
 #include "platform/text.h"
 #include "platform/touch.h"
@@ -17,6 +18,8 @@
 #define MAX_MESSAGES 256
 #define TITLE_SIZE 256
 #define MESSAGE_SIZE 4096
+#define DOUBLE_PRESS_TIME (500 * SDL_NS_PER_MS)
+#define DOUBLE_PRESS_DISTANCE 16
 
 #ifdef SDL_PLATFORM_ANDROID
 #define WINDOW_FLAGS SDL_WINDOW_FULLSCREEN
@@ -46,6 +49,11 @@ static int hasQuit;
 static int isShown;
 static int isActive;
 static int cursorCount;
+
+/* Where the mouse was last, so a gamepad can move it on from there */
+static float pointerX = PICTURE_WIDTH / 2.0f;
+static float pointerY = PICTURE_HEIGHT / 2.0f;
+static int isPointerHeld;
 
 int WINDOW_Open(void)
 {
@@ -211,8 +219,10 @@ static void window_SetActive(int active)
     if (!isShown || active == isActive)
         return;
     isActive = active;
-    if (!active)
+    if (!active) {
         TOUCH_ReleaseAll();
+        GAMEPAD_ReleaseAll();
+    }
     AUDIO_Pause(!active);
     window_Post(WM_ACTIVATE, active, 0);
 }
@@ -232,7 +242,7 @@ static void window_PostKey(int code)
         window_Post(WM_CHAR, code, 0);
 }
 
-void WINDOW_PressTouchKey(int code, int isPressed)
+void WINDOW_PressKey(int code, int isPressed)
 {
     if (isPressed)
         window_PostKey(code);
@@ -252,6 +262,13 @@ void WINDOW_ShowKeyboard(int isShown)
     } else {
         SDL_StopTextInput(window);
     }
+#endif
+}
+
+void WINDOW_ToggleKeyboard(void)
+{
+#ifdef SDL_PLATFORM_ANDROID
+    WINDOW_ShowKeyboard(!SDL_ScreenKeyboardShown(window));
 #endif
 }
 
@@ -281,10 +298,39 @@ static void window_EnterText(const char *text)
 
 static void window_MoveMouse(UINT message, float x, float y, SDL_MouseButtonFlags buttons)
 {
-    int column = SDL_clamp((int)x, 0, pictureWidth - 1);
-    int row = SDL_clamp((int)y, 0, pictureHeight - 1);
+    pointerX = SDL_clamp(x, 0.0f, pictureWidth - 1.0f);
+    pointerY = SDL_clamp(y, 0.0f, pictureHeight - 1.0f);
+    window_Post(message, buttons & SDL_BUTTON_LMASK ? MK_LBUTTON : 0, MAKELONG((int)pointerX, (int)pointerY));
+}
 
-    window_Post(message, buttons & SDL_BUTTON_LMASK ? MK_LBUTTON : 0, MAKELONG(column, row));
+void WINDOW_MovePointer(float x, float y)
+{
+    window_MoveMouse(WM_MOUSEMOVE, pointerX + x, pointerY + y, isPointerHeld ? SDL_BUTTON_LMASK : 0);
+}
+
+void WINDOW_PressPointer(int button, int isPressed)
+{
+    static Uint64 lastPress;
+    static float lastX, lastY;
+    Uint64 now = SDL_GetTicksNS();
+    int isDouble;
+
+    if (button == SDL_BUTTON_RIGHT) {
+        if (isPressed)
+            window_MoveMouse(WM_RBUTTONDOWN, pointerX, pointerY, 0);
+        return;
+    }
+    isPointerHeld = isPressed;
+    if (!isPressed) {
+        window_MoveMouse(WM_LBUTTONUP, pointerX, pointerY, 0);
+        return;
+    }
+    isDouble = lastPress && now - lastPress < DOUBLE_PRESS_TIME && SDL_fabsf(pointerX - lastX) < DOUBLE_PRESS_DISTANCE
+        && SDL_fabsf(pointerY - lastY) < DOUBLE_PRESS_DISTANCE;
+    lastPress = isDouble ? 0 : now;
+    lastX = pointerX;
+    lastY = pointerY;
+    window_MoveMouse(isDouble ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN, pointerX, pointerY, SDL_BUTTON_LMASK);
 }
 
 static void window_PressButton(const SDL_MouseButtonEvent *event)
@@ -368,6 +414,7 @@ static int window_HandleAndroidEvent(SDL_Event *event)
 
 static void window_HandleEvent(SDL_Event *event)
 {
+    GAMEPAD_HandleEvent(event);
 #ifdef SDL_PLATFORM_ANDROID
     if (window_HandleAndroidEvent(event))
         return;
@@ -422,6 +469,8 @@ static void window_ReadEvents(void)
 
     while (SDL_PollEvent(&event))
         window_HandleEvent(&event);
+    if (isActive)
+        GAMEPAD_Update();
 }
 
 BOOL PeekMessage(MSG *message, HWND handle, UINT first, UINT last, UINT flags)
