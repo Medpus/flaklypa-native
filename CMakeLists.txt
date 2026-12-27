@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.28)
-project(flaklypa VERSION 1.3.0 LANGUAGES C)
+project(flaklypa VERSION 1.3.1 LANGUAGES C)
 
 if(MSVC)
     message(FATAL_ERROR "Visual Studio's compiler cannot build this. Use Clang or GCC, for example from MSYS2.")
@@ -65,7 +65,7 @@ elseif(APPLE)
     set_target_properties(flaklypa PROPERTIES
         OUTPUT_NAME "Flåklypa Grand Prix"
         MACOSX_BUNDLE_BUNDLE_NAME "Flåklypa Grand Prix"
-        MACOSX_BUNDLE_GUI_IDENTIFIER no.flaklypa-recomp.flaklypa
+        MACOSX_BUNDLE_GUI_IDENTIFIER no.flaklypa-native.flaklypa
         MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
         MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
         MACOSX_BUNDLE_ICON_FILE icon.icns)

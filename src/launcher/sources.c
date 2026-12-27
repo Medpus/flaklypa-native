@@ -21,7 +21,6 @@ struct Sources {
     SDL_AtomicInt *isCancelled;
     char *archives[MAX_SOURCES];
     int archiveCount;
-    int hasTorrent;
     int findingOtherDisc;
     Uint8 *matches;
     char problem[SOURCES_PROBLEM_SIZE];
@@ -36,7 +35,7 @@ typedef struct {
 static const char *const gameDirectories[] = {"data", "data1", "data2", "data3", "lang", "lang1", "lang2", "lang3",
     "language", "language1", "language2", "language3"};
 static const char *const archiveExtensions[] = {".tar", ".gz", ".xz", ".bz2", ".zst"};
-static const char *const partialExtensions[] = {".part", ".!qb", ".!ut", ".!bt", ".crdownload", ".download"};
+static const char *const partialExtensions[] = {".part", ".crdownload", ".download"};
 
 static void sources_VisitDirectory(Sources *sources, const char *path, int depth, int holdsGame);
 
@@ -309,8 +308,6 @@ static void sources_CheckDownload(Sources *sources, const char *name)
 
     if (!extension)
         return;
-    if (!SDL_strcasecmp(extension, ".torrent"))
-        sources->hasTorrent = 1;
     if (!sources_HasExtension(name, partialExtensions, SDL_arraysize(partialExtensions)))
         return;
     SDL_snprintf(file, sizeof(file), "%.*s", (int)(extension - name), name);
@@ -512,7 +509,5 @@ const char *SOURCES_GetArchive(const Sources *sources, int index)
 
 const char *SOURCES_GetProblem(const Sources *sources)
 {
-    if (sources->hasTorrent && !sources->count && !sources->archiveCount && !*sources->problem)
-        return "Dette er en .torrent-fil. Bruk «Velg mappe» når nedlastingen er ferdig.";
     return sources->problem;
 }

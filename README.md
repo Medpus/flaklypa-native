@@ -1,7 +1,7 @@
 # Flåklypa Grand Prix (2000) og Gullutgaven (2002)
 
-Flåklypa Native er en dekompilering av Gullutgaven av det norske PC-spillet Flåklypa Grand Prix.
-Begge utgavene kjører direkte på Windows, macOS og Linux uten emulator.
+Flåklypa Native er en uoffisiell port av det norske PC-spillet Flåklypa Grand Prix (2000) og Gullutgaven (2002).
+Spillet kjører direkte på Windows, macOS og Linux uten emulator.
 
 ## [Last ned nyeste versjon](https://github.com/Medpus/flaklypa-native/releases/latest)
 
