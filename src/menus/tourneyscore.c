@@ -106,6 +106,10 @@ static int tourneyscore_HandleEvent(Event *event)
     case EVENT_KEY_PRESS:
         tourneyscore_KeyPress(event->position);
         break;
+    case EVENT_SLIDER_CHANGE:
+        if (event->position == SLIDER_GAMES)
+            LISTBOX_SetTop(&gameList, event->hotspot);
+        break;
     }
     return 0;
 }
@@ -142,7 +146,7 @@ static void tourneyscore_Begin(intptr_t data)
             if (entry->score != best)
                 break;
             if (i > 0) {
-                if (i < count - 1)
+                if (i + 1 < count && totals[current].entries[i + 1].score == best)
                     strcat(winners, LANGUAGE_GetText("tourneyscore:COMMA"));
                 else
                     strcat(winners, LANGUAGE_GetText("tourneyscore:AND"));

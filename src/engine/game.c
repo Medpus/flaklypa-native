@@ -205,13 +205,11 @@ static int game_AbortSubgame(void)
 {
     int answer;
 
-    if (!currentScene || currentScene->type != SCENE_SUBGAME)
-        return 0;
     if (TOURNAMENT_IsActive()) {
         TOURNAMENT_ConfirmAbort();
         return 1;
     }
-    if (!inProgress)
+    if (!currentScene || currentScene->type != SCENE_SUBGAME || !inProgress)
         return 0;
     answer = MSGDLG_Show(LANGUAGE_GetText("interfaceh:WARNING"), LANGUAGE_GetText("gamec:SUBGAMEABORT"),
         MSGDLG_YES | MSGDLG_NO);

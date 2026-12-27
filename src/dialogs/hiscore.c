@@ -269,15 +269,13 @@ static int hiscore_Award(int level, HiscoreEntry *entry, int *limits, int order)
 
     hiscore_Place(&ownTable, &allTable, &bestTable, entry, order);
     medal = hiscore_GetMedal(entry->score, order, limits);
-    if (ownTable.level < medal) {
-        count = medal - ownTable.level;
-        if (noPrizes)
-            count = 0;
-        AWARDDLG_Show(AWARD_PARTS, NULL, NULL, count, medal);
+    count = medal - ownTable.level;
+    if (count > 0)
         ownTable.level = medal;
-    }
     if (ownTable.position >= 0)
         PROFILE_SetSectionHiscores(level, &ownTable);
+    if (count > 0)
+        AWARDDLG_Show(AWARD_PARTS, NULL, NULL, noPrizes ? 0 : count, medal);
     count = GAME_GetLowestLevel() - lowest;
     if (count > 0)
         AWARDDLG_Show(AWARD_PARTS, NULL, NULL, count, 0);

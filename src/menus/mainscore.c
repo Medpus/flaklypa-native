@@ -214,7 +214,14 @@ static int mainscore_LoadGames(void)
         game->version = INI_GetInt(ini, "subgame", key, 0);
         memset(&profileScores[count], 0, sizeof(profileScores[count]));
         HISCORE_Load(game->name, game->version, &profileScores[count], NULL, NULL, HISCORE_POINTS);
-        if (profileScores[count].count) {
+        if (!profileScores[count].count) {
+            Visit visit;
+
+            if (!PROFILE_GetVisit(game->name, &visit) || visit.count <= 0)
+                continue;
+        }
+        HISCORE_Load(game->name, game->version, NULL, &globalScores[count], &unionScores[count], HISCORE_POINTS);
+        if (profileScores[count].count || globalScores[count].count) {
             Surface *row;
 
             sprintf(key, "name%d", i);
@@ -227,7 +234,6 @@ static int mainscore_LoadGames(void)
             mainscore_DrawMedal(row, profileScores[count].level);
             rows[count] = row;
             LISTBOX_Add(&gameList, row, (intptr_t)game);
-            HISCORE_Load(game->name, game->version, NULL, &globalScores[count], &unionScores[count], HISCORE_POINTS);
             count++;
         }
     }

@@ -151,6 +151,11 @@ void PROFILE_Exit(void)
     PROFILE_Unload();
 }
 
+static int profile_CompareNames(const void *a, const void *b)
+{
+    return _strcmpi(((const Profile *)a)->name, ((const Profile *)b)->name);
+}
+
 int PROFILE_Find(char *name, Profile *profiles, int count)
 {
     WIN32_FIND_DATA data;
@@ -169,7 +174,7 @@ int PROFILE_Find(char *name, Profile *profiles, int count)
         }
     } while (found < count && FindNextFile(search, &data));
     FindClose(search);
-    qsort(profiles, found, sizeof(profile), (int (*)(const void *, const void *))_strcmpi);
+    qsort(profiles, found, sizeof(profile), profile_CompareNames);
     return found;
 }
 

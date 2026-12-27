@@ -54,6 +54,7 @@ typedef struct {
     char name[SUBGAME_NAME_SIZE];
     char *title;
     int version;
+    int available;
 } Subgame;
 
 static struct {
@@ -351,8 +352,8 @@ static void tournament_LoadLists(void)
         PROFILE_GetVisit(game->name, &visit);
         sprintf(key, "state%d", i);
         visit.count = INI_GetInt(ini, "subgame", key, visit.count);
-        if (visit.count > 0)
-            subgameCount++;
+        game->available = visit.count > 0;
+        subgameCount++;
     }
     INI_Free(ini);
     profileCount = PROFILE_Find(NULL, profiles, PROFILE_MAX_PROFILES);
@@ -369,7 +370,14 @@ static void tournament_LoadLists(void)
     }
     for (i = 0; i < tournament.playerCount; i++) {
         TournamentPlayer *player = tournament.players[i];
+        int j;
 
+        for (j = 0; j < profileCount; j++) {
+            if (!_strcmpi(player->name, profileNames[j]))
+                break;
+        }
+        if (j == profileCount)
+            continue;
         player->active = 1;
         player->surface = LISTBOX_CreateTextSurface(player->name, &size);
         tournament_DrawLevel(player, player->level);
@@ -378,8 +386,15 @@ static void tournament_LoadLists(void)
     for (i = 0; i < tournament.gameCount; i++) {
         Subgame *game = tournament.games[i];
 
-        LISTBOX_AddText(&gameList, game->title, (intptr_t)game);
+        if (game->available)
+            LISTBOX_AddText(&gameList, game->title, (intptr_t)game);
     }
+}
+
+static void tournament_SaveLists(void)
+{
+    tournament.playerCount = LISTBOX_GetValues(&playerList, (intptr_t *)tournament.players, TOURNAMENT_MAX_PLAYERS);
+    tournament.gameCount = LISTBOX_GetValues(&gameList, (intptr_t *)tournament.games, TOURNAMENT_MAX_GAMES);
 }
 
 static void tournament_DrawLevel(TournamentPlayer *player, int level)
@@ -427,6 +442,8 @@ static void tournament_CreateButtons(void)
 
 static void tournament_End(void)
 {
+    if (!tournament.active && (tournament.playerCount || tournament.gameCount))
+        tournament_SaveLists();
     LABEL_Destroy(&playersLabel);
     LABEL_Destroy(&gamesLabel);
     WINDRAW_DestroySurface(levelSurfaces[0]);
@@ -502,10 +519,18 @@ static void tournament_ButtonClick(int button, int x, int y)
 static void tournament_AddGame(void)
 {
     char *titles[MAX_SUBGAMES];
+    Subgame *available[MAX_SUBGAMES];
+    int count = 0;
     int selected;
     int i;
 
-    if (subgameCount <= 0) {
+    for (i = 0; i < subgameCount; i++) {
+        if (subgames[i].available) {
+            available[count] = &subgames[i];
+            titles[count++] = subgames[i].title;
+        }
+    }
+    if (!count) {
         MSGDLG_Show(LANGUAGE_GetText("interfaceh:WARNING"), LANGUAGE_GetText("tournament:NOSUBGAME"), MSGDLG_OK);
         return;
     }
@@ -513,12 +538,10 @@ static void tournament_AddGame(void)
         MSGDLG_Show(LANGUAGE_GetText("interfaceh:WARNING"), LANGUAGE_GetText("tournament:MAXSUBGAME"), MSGDLG_OK);
         return;
     }
-    for (i = 0; i < subgameCount; i++)
-        titles[i] = subgames[i].title;
-    selected = LISTDLG_Show(LANGUAGE_GetText("tournament:NEWGAME"), titles, NULL, subgameCount,
-        LISTDLG_TEXT | LISTDLG_CANCEL, NULL);
+    selected =
+        LISTDLG_Show(LANGUAGE_GetText("tournament:NEWGAME"), titles, NULL, count, LISTDLG_TEXT | LISTDLG_CANCEL, NULL);
     if (selected >= 0)
-        LISTBOX_AddText(&gameList, titles[selected], (intptr_t)&subgames[selected]);
+        LISTBOX_AddText(&gameList, titles[selected], (intptr_t)available[selected]);
 }
 
 static void tournament_AddPlayer(void)
@@ -612,12 +635,11 @@ static void tournament_RemoveAllPlayers(void)
 
 static void tournament_Start(void)
 {
-    tournament.playerCount = LISTBOX_GetValues(&playerList, (intptr_t *)tournament.players, TOURNAMENT_MAX_PLAYERS);
+    tournament_SaveLists();
     if (tournament.playerCount <= 0) {
         MSGDLG_Show(LANGUAGE_GetText("interfaceh:WARNING"), LANGUAGE_GetText("tournament:NOPLAYER"), MSGDLG_OK);
         return;
     }
-    tournament.gameCount = LISTBOX_GetValues(&gameList, (intptr_t *)tournament.games, TOURNAMENT_MAX_GAMES);
     if (tournament.gameCount <= 0) {
         MSGDLG_Show(LANGUAGE_GetText("interfaceh:WARNING"), LANGUAGE_GetText("tournament:NOGAME"), MSGDLG_OK);
         return;
