@@ -386,9 +386,46 @@ static void window_HandleFinger(const SDL_TouchFingerEvent *finger)
     }
 }
 
+/* The game stands still while the player moves the buttons, as when another app is used. */
+static void window_FollowTouch(void)
+{
+    static int wasMoving;
+
+    if (TOUCH_IsMoving() == wasMoving)
+        return;
+    wasMoving = !wasMoving;
+    if (wasMoving) {
+        window_SetActive(0);
+        window_Draw();
+    } else if (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) {
+        window_SetActive(1);
+    }
+}
+
+/* Returns whether the event was one for the buttons that the player is moving. */
+static int window_HandleMoving(const SDL_Event *event)
+{
+    switch (event->type) {
+    case SDL_EVENT_KEY_DOWN:
+        if (event->key.key == SDLK_ESCAPE || event->key.key == SDLK_AC_BACK)
+            TOUCH_StopMoving();
+        return 1;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        return 1;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        /* The screen would stay black afterwards, as only the game draws it again. */
+        TOUCH_StopMoving();
+        return 0;
+    default:
+        return 0;
+    }
+}
+
 /* Returns whether the event was one that only comes from Android. */
 static int window_HandleAndroidEvent(SDL_Event *event)
 {
+    if (TOUCH_IsMoving() && window_HandleMoving(event))
+        return 1;
     switch (event->type) {
     case SDL_EVENT_FINGER_DOWN:
     case SDL_EVENT_FINGER_MOTION:
@@ -397,6 +434,7 @@ static int window_HandleAndroidEvent(SDL_Event *event)
         window_HandleFinger(&event->tfinger);
         return 1;
     case SDL_EVENT_RENDER_DEVICE_RESET:
+        TOUCH_ResetTextures();
         window_CreatePicture();
         return 1;
     case SDL_EVENT_MOUSE_MOTION:
@@ -416,7 +454,10 @@ static void window_HandleEvent(SDL_Event *event)
 {
     GAMEPAD_HandleEvent(event);
 #ifdef SDL_PLATFORM_ANDROID
-    if (window_HandleAndroidEvent(event))
+    int isHandled = window_HandleAndroidEvent(event);
+
+    window_FollowTouch();
+    if (isHandled)
         return;
 #else
     SDL_ConvertEventToRenderCoordinates(renderer, event);
@@ -492,8 +533,16 @@ BOOL WaitMessage(void)
 {
     SDL_Event event;
 
-    while (!messageCount && !hasQuit && SDL_WaitEvent(&event))
+    while (!messageCount && !hasQuit && SDL_WaitEvent(&event)) {
         window_HandleEvent(&event);
+#ifdef SDL_PLATFORM_ANDROID
+        /* The game does not draw now, but the buttons follow the fingers. */
+        while (TOUCH_IsMoving() && SDL_PollEvent(&event))
+            window_HandleEvent(&event);
+        if (TOUCH_IsMoving())
+            window_Draw();
+#endif
+    }
     return TRUE;
 }
 

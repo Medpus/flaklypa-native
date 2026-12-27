@@ -11,6 +11,7 @@
 #include "platform/files.h"
 #include "platform/gamepad.h"
 #include "platform/registry.h"
+#include "platform/touch.h"
 #include "platform/window.h"
 #include "platform/windows.h"
 
@@ -200,6 +201,8 @@ static int main_Play(const Options *options, const char *user, const char *game,
     }
     SDL_snprintf(choices, sizeof(choices), "%s/gamepad.txt", user);
     GAMEPAD_Open(choices);
+    SDL_snprintf(choices, sizeof(choices), "%s/touch.txt", user);
+    TOUCH_Open(choices);
     ready = STARTSCREEN_Show(WINDOW_Get(), WINDOW_GetRenderer(), game, record, files, *options->scene != 0);
     if (ready < 0)
         return main_Fail("Kunne ikke vise startvinduet.", 1);

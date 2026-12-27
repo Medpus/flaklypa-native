@@ -13,7 +13,7 @@
 #include "gui/button.h"
 #include "gui/dialog.h"
 #include "gui/label.h"
-#include "platform/window.h"
+#include "platform/touch.h"
 
 #define HANDLER_PRIORITY 50
 
@@ -88,7 +88,7 @@ static void inputdlg_Open(int x, int y, char *title, char *text, int maxLength, 
     LABEL_Print(&titleLabel, &smallFont, title, ALIGN_MIDDLE);
     EDITBOX_Draw(&textLabel, &largeFont, &editBox);
     HANDLER_Add(HANDLER_PRIORITY, inputdlg_HandleEvent);
-    WINDOW_ShowKeyboard(1);
+    TOUCH_SetTextDialog(1);
 }
 
 static void inputdlg_CreateButtons(void)
@@ -168,7 +168,7 @@ static void inputdlg_Close(void)
         BUTTON_Destroy(CANCEL_BUTTON);
         LABEL_Destroy(&titleLabel);
         LABEL_Destroy(&textLabel);
-        WINDOW_ShowKeyboard(0);
+        TOUCH_SetTextDialog(0);
         HANDLER_Remove(HANDLER_PRIORITY, inputdlg_HandleEvent);
         DIALOG_Close(&dialog);
     }

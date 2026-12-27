@@ -330,6 +330,17 @@ static void gamepad_Disconnect(SDL_JoystickID id)
     SDL_zero(*pad);
 }
 
+static int gamepad_IsConnected(void)
+{
+    int i;
+
+    for (i = 0; i < GAMEPAD_COUNT; i++) {
+        if (pads[i].gamepad)
+            return 1;
+    }
+    return 0;
+}
+
 void GAMEPAD_HandleEvent(const SDL_Event *event)
 {
     switch (event->type) {
@@ -342,7 +353,10 @@ void GAMEPAD_HandleEvent(const SDL_Event *event)
     case SDL_EVENT_JOYSTICK_REMOVED:
         gamepad_Disconnect(event->jdevice.which);
         break;
+    default:
+        return;
     }
+    TOUCH_SetGamepad(gamepad_IsConnected());
 }
 
 SDL_Gamepad *GAMEPAD_Get(int index)
@@ -717,7 +731,6 @@ static void gamepad_UpdateInput(Pad *pad, int input, float time, float *x, float
         pad->isSpent[input] = 0;
     }
     if (isPressed && !pad->isPressed[input]) {
-        TOUCH_SetGamepad(1);
         gamepad_PressInput(pad, input);
         pad->isPressed[input] = 1;
     } else if (!isPressed) {
@@ -762,10 +775,8 @@ void GAMEPAD_Update(void)
         for (input = 0; pads[i].gamepad && input < GAMEPAD_INPUTS; input++)
             gamepad_UpdateInput(&pads[i], input, time, &x, &y);
     }
-    if (x != 0.0f || y != 0.0f) {
-        TOUCH_SetGamepad(1);
+    if (x != 0.0f || y != 0.0f)
         WINDOW_MovePointer(x * time, y * time);
-    }
 }
 
 int GAMEPAD_IsKeyDown(int key)

@@ -50,7 +50,17 @@ Appen kjører på nettbrett og håndholdte konsoller, som Retroid Pocket, med An
 3. Trykk på «Velg mappe» eller «Velg filer» og velg spillfilene. De kopieres inn i appen, så originalene kan slettes etterpå.
 
 Du peker og drar med fingeren. Et trykk med en finger til samtidig er høyre musetast, og tilbakeknappen er ESC.
-Spill som trenger tastatur, får knapper på skjermen. «SKJUL» tar dem bort, og de forsvinner når du bruker en håndkontroll. Du kan også koble til tastatur og mus.
+Du kan også koble til tastatur og mus.
+
+Uten håndkontroll får du knapper på skjermen for det du ellers trenger håndkontroll eller tastatur til:
+
+- I rommene hopper «HOPP» over samtaler og scener, og «NAVIGER» åpner vinduet som tar deg til neste rom.
+- Spill som styres med tastatur, har piler og egne knapper.
+- «FLYTT» setter spillet på pause, så du kan dra knappene dit du vil ha dem. Avslutt med «FERDIG».
+  «NULLSTILL» setter knappene tilbake. Rommene har ett felles oppsett, menyene ett, og de fleste spill har sitt eget.
+- «SKJUL» tar bort knappene, og «VIS» henter dem tilbake.
+
+Knappene er skjult så lenge en håndkontroll er koblet til. Trykk på skjermen for å få frem «VIS» hvis du vil ha dem likevel.
 
 ### Bygge APK-en
 
