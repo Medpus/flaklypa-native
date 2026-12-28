@@ -3,9 +3,7 @@
 
 #include "engine/fixes.h"
 #include "engine/game.h"
-#ifdef FLAKLYPA_TOUCH
 #include "engine/handler.h"
-#endif
 #include "launcher/gamefiles.h"
 #include "launcher/import.h"
 #include "launcher/instance.h"
@@ -14,6 +12,7 @@
 #include "launcher/settings.h"
 #include "launcher/startscreen.h"
 #include "platform/files.h"
+#include "platform/gamepad.h"
 #include "platform/host.h"
 #include "platform/registry.h"
 #ifdef FLAKLYPA_TOUCH
@@ -30,7 +29,6 @@
 #define POLL_DELAY 50
 #define DIALOG_OBSERVER_PRIORITY 200
 
-#ifdef FLAKLYPA_TOUCH
 /* Observes modal dialog lifecycle without modifying dialog.c or msgdlg.c. */
 static int main_ObserveDialog(Event *event)
 {
@@ -40,7 +38,6 @@ static int main_ObserveDialog(Event *event)
         HOST_SetDialog(0);
     return 0;
 }
-#endif
 
 typedef enum {
     MODE_SAVED,
@@ -236,6 +233,12 @@ static int main_Play(const Options *options, const char *user, const char *game,
         SDL_snprintf(text, sizeof(text), "Vinduet kunne ikke åpnes. (%s)", SDL_GetError());
         return main_Fail(text, 1);
     }
+    {
+        char gamepadPath[PATH_SIZE];
+
+        SDL_snprintf(gamepadPath, sizeof(gamepadPath), "%s/gamepad.txt", user);
+        GAMEPAD_Open(gamepadPath);
+    }
 #ifdef FLAKLYPA_TOUCH
     {
         char touchPath[PATH_SIZE];
@@ -268,9 +271,7 @@ static int main_Play(const Options *options, const char *user, const char *game,
         return 1;
     FILES_SetDirectories(game, user);
     main_SetDefaults();
-#ifdef FLAKLYPA_TOUCH
     HANDLER_Add(DIALOG_OBSERVER_PRIORITY, main_ObserveDialog);
-#endif
     return WinMain(NULL, NULL, (char *)options->scene, SW_SHOWNORMAL);
 }
 
@@ -302,6 +303,7 @@ int main(int argc, char *argv[])
     if (options.imports)
         return main_Import(&options, game, record);
     result = main_Play(&options, user, game, record, settingsPath, options.game ? NULL : &files);
+    GAMEPAD_Close();
 #ifdef FLAKLYPA_TOUCH
     TOUCH_Close();
 #endif

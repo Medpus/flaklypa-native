@@ -4,7 +4,6 @@
 #include FT_FREETYPE_H
 
 #include "platform/fontdata.h"
-#include "platform/host.h"
 #include "platform/window.h"
 #include "platform/windows.h"
 
@@ -29,6 +28,7 @@
 #define CIRCLE_POINTS 48
 #define DOUBLE_PRESS_TIME (500 * SDL_NS_PER_MS)
 #define DOUBLE_PRESS_DISTANCE 0.045f
+#define REVEAL_TIME (5 * SDL_NS_PER_SECOND)
 #define LETTER_SIZE 0.6f
 #define HINT_SIZE 0.035f
 
@@ -172,6 +172,9 @@ static int dialogCount;
 static int isTextDialog;
 static int isMoving;
 static int rightClickMode;
+static int hasGamepad;
+static int showsWithGamepad;
+static Uint64 revealTime;
 static float placedWidth;
 static float placedHeight;
 static SDL_FRect placedSafe;
@@ -345,19 +348,15 @@ void TOUCH_SetTextDialog(int isOpen)
     WINDOW_ShowKeyboard(isOpen);
 }
 
-void HOST_SetScene(const char *name)
+void TOUCH_SetGamepad(int isConnected)
 {
-    TOUCH_SetScene(name);
-}
-
-void HOST_SetDialog(int isOpen)
-{
-    TOUCH_SetDialog(isOpen);
-}
-
-void HOST_SetTextInput(int isOpen)
-{
-    TOUCH_SetTextDialog(isOpen);
+    if (hasGamepad == isConnected)
+        return;
+    hasGamepad = isConnected;
+    showsWithGamepad = 0;
+    revealTime = 0;
+    TOUCH_StopMoving();
+    placedWidth = 0;
 }
 
 int TOUCH_IsMoving(void)
@@ -457,11 +456,26 @@ static int touch_SameSafeArea(const SDL_FRect *a, const SDL_FRect *b)
     return a->x == b->x && a->y == b->y && a->w == b->w && a->h == b->h;
 }
 
+static int touch_HoldsButton(void)
+{
+    int i;
+
+    for (i = 0; i < buttonCount; i++) {
+        if (buttons[i].finger)
+            return 1;
+    }
+    return 0;
+}
+
 static void touch_PlaceButtons(float width, float height, const SDL_FRect *safeArea, float scale)
 {
     int isShown;
     int i;
 
+    if (revealTime && SDL_GetTicksNS() - revealTime > REVEAL_TIME && !touch_HoldsButton()) {
+        revealTime = 0;
+        placedWidth = 0;
+    }
     if (width == placedWidth && height == placedHeight && scale == placedScale
         && touch_SameSafeArea(safeArea, &placedSafe))
         return;
@@ -477,6 +491,8 @@ static void touch_PlaceButtons(float width, float height, const SDL_FRect *safeA
             touch_AddKey(&keyboardKey, NULL, keyboardKey.text, width, height, safeArea, scale);
         return;
     }
+    if (hasGamepad && !showsWithGamepad && !revealTime && !isMoving)
+        return;
     /* First buttons are hit-tested first and drawn on top. */
     if (isMoving) {
         float bigSize, smallSize, gap, radius, topY;
@@ -488,7 +504,7 @@ static void touch_PlaceButtons(float width, float height, const SDL_FRect *safeA
         touch_AddButton(KEY_RESET, SYMBOL_TEXT, "NULLSTILL", safeArea->x + safeArea->w / 2 + 1.2f * radius, topY,
             radius);
     }
-    isShown = !isHidden[layout];
+    isShown = hasGamepad ? showsWithGamepad : !isHidden[layout];
     for (i = 0; i < ALL_KEYS; i++) {
         const Key *key = touch_GetKey(layout, i);
 
@@ -555,8 +571,12 @@ static void touch_Release(Button *button)
         rightClickMode = !rightClickMode;
     } else if (key == KEY_TOGGLE) {
         placedWidth = 0;
-        isHidden[layout] = !isHidden[layout];
         rightClickMode = 0;
+        if (hasGamepad) {
+            showsWithGamepad = !showsWithGamepad;
+            return;
+        }
+        isHidden[layout] = !isHidden[layout];
         touch_Save();
     } else if (key == KEY_MOVE) {
         if (!mouseFinger)
@@ -704,8 +724,13 @@ TouchAction TOUCH_HandleFinger(const SDL_TouchFingerEvent *finger, float width, 
     switch (finger->type) {
     case SDL_EVENT_FINGER_DOWN:
         button = touch_FindButton(x, y);
-        if (!button)
+        if (!button) {
+            if (hasGamepad && !showsWithGamepad) {
+                placedWidth = revealTime ? placedWidth : 0;
+                revealTime = SDL_GetTicksNS();
+            }
             return touch_PressMouse(finger, x, y, height, outX, outY);
+        }
         touch_Press(button, finger->fingerID);
         return TOUCH_NOTHING;
     case SDL_EVENT_FINGER_MOTION:

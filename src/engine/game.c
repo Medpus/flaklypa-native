@@ -584,6 +584,7 @@ void GAME_Login(char *name)
 
 void GAME_SetInProgress(int isInProgress)
 {
+    HOST_SetInProgress(isInProgress);
     inProgress = isInProgress;
 }
 

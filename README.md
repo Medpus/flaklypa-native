@@ -25,6 +25,7 @@ Fungerer på Android 5 eller nyere.
 
 Programmet kjenner igjen utgaven. Neste gang holder det å velge «Spill».
 Du kan bytte utgave via «Spillfiler…». Hver utgave har egne lagrede spill.
+Spillet støtter håndkontroller på alle plattformer. Velg «Kontroll…» i startvinduet for å tilpasse knappene.
 
 ## Rettigheter og ansvar
 

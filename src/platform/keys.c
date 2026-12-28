@@ -1,5 +1,6 @@
 #include "platform/keys.h"
 
+#include "platform/gamepad.h"
 #ifdef FLAKLYPA_TOUCH
 #include "platform/touch.h"
 #endif
@@ -90,6 +91,8 @@ short GetAsyncKeyState(int key)
     if (TOUCH_IsKeyDown(key))
         return (short)KEY_DOWN_MASK;
 #endif
+    if (GAMEPAD_IsKeyDown(key))
+        return (short)KEY_DOWN_MASK;
     for (i = 0; i < count; i++) {
         if (pressed[i] && KEYS_GetCode(i, SDL_GetKeyFromScancode(i, SDL_KMOD_NONE, true), modifiers) == key)
             return (short)KEY_DOWN_MASK;

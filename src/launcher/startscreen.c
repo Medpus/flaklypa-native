@@ -2,10 +2,12 @@
 
 #include "engine/fixes.h"
 #include "launcher/canvas.h"
+#include "launcher/controls.h"
 #include "launcher/drives.h"
 #include "launcher/gamefiles.h"
 #include "launcher/import.h"
 #include "launcher/picker.h"
+#include "platform/gamepad.h"
 
 #define TITLE "Flåklypa Grand Prix"
 #define MESSAGE_SIZE 5120
@@ -53,6 +55,7 @@ typedef enum {
     ACTION_CANCEL,
     ACTION_CHECK,
     ACTION_MANAGE,
+    ACTION_CONTROLS,
     ACTION_KEEP,
     ACTION_PLAY,
     ACTION_MODE_FIXED,
@@ -389,6 +392,12 @@ static void startscreen_Act(Screen *screen, Action action)
         screen->focused = ACTION_NONE;
         screen->notice = NULL;
         break;
+    case ACTION_CONTROLS:
+        if (!CONTROLS_Show(screen->renderer))
+            screen->result = ACTION_QUIT;
+        screen->hovered = ACTION_NONE;
+        screen->focused = ACTION_CONTROLS;
+        break;
     case ACTION_KEEP:
         startscreen_Keep(screen);
         break;
@@ -488,6 +497,7 @@ static void startscreen_PlaceButtons(Screen *screen)
         startscreen_AddButton(screen, ACTION_PLAY, "Spill", 389, BUTTON_TOP, 131, BUTTON_HEIGHT);
         if (screen->files)
             startscreen_AddButton(screen, ACTION_MANAGE, "Spillfiler…", 260, BUTTON_TOP, 119, BUTTON_HEIGHT);
+        startscreen_AddButton(screen, ACTION_CONTROLS, "Kontroll…", MARGIN, BUTTON_TOP, 114, BUTTON_HEIGHT);
         startscreen_AddButton(screen, ACTION_FIXES, "Se rettinger…", 394, 114, 126, 34);
         startscreen_AddButton(screen, ACTION_MODE_ORIGINAL, "Original", MARGIN + 116, 114, 96, 34);
         startscreen_AddButton(screen, ACTION_MODE_FIXED, "Forbedret", MARGIN, 114, 108, 34);
@@ -688,6 +698,8 @@ static void startscreen_DrawStatus(const Screen *screen)
             hint = screen->notice;
         } else if (action == ACTION_MANAGE) {
             hint = "Kontroller spillfilene eller velg nye.";
+        } else if (action == ACTION_CONTROLS) {
+            hint = "Tilpass knapper for håndkontroll.";
         } else if (action == ACTION_FIXES) {
             hint = "Vis alle feilrettinger utover originalen.";
         } else if (action == ACTION_MODE_FIXED) {
@@ -843,6 +855,7 @@ static void startscreen_PressKey(Screen *screen, const SDL_KeyboardEvent *event)
 
 static void startscreen_HandleEvent(Screen *screen, const SDL_Event *event)
 {
+    GAMEPAD_HandleEvent(event);
     if (event->type == selectionEvent) {
         Selection *selection = event->user.data1;
 
@@ -891,6 +904,21 @@ static void startscreen_HandleEvent(Screen *screen, const SDL_Event *event)
     case SDL_EVENT_KEY_DOWN:
         if (!screen->isChoosing)
             startscreen_PressKey(screen, &event->key);
+        break;
+    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+    case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+        if (!screen->isChoosing) {
+            int input = GAMEPAD_GetPressed(event);
+            SDL_Keycode code = input == GAMEPAD_NONE ? SDLK_UNKNOWN : GAMEPAD_GetMenuKey(input);
+
+            if (code != SDLK_UNKNOWN) {
+                SDL_KeyboardEvent key;
+
+                SDL_zero(key);
+                key.key = code;
+                startscreen_PressKey(screen, &key);
+            }
+        }
         break;
     }
 }

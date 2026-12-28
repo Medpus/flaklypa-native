@@ -1,6 +1,8 @@
 #include "platform/window.h"
 
 #include "platform/audio.h"
+#include "platform/gamepad.h"
+#include "platform/host.h"
 #include "platform/keys.h"
 #include "platform/text.h"
 #ifdef FLAKLYPA_TOUCH
@@ -19,6 +21,8 @@
 #define MAX_MESSAGES 256
 #define TITLE_SIZE 256
 #define MESSAGE_SIZE 4096
+#define DOUBLE_CLICK_TIME (500 * SDL_NS_PER_MS)
+#define DOUBLE_CLICK_DISTANCE 12.0f
 
 #ifdef SDL_PLATFORM_ANDROID
 #define WINDOW_FLAGS SDL_WINDOW_FULLSCREEN
@@ -50,10 +54,48 @@ static int isShown;
 static int isActive;
 static int cursorCount;
 
-#ifdef FLAKLYPA_TOUCH
 static float pointerX = PICTURE_WIDTH / 2.0f;
 static float pointerY = PICTURE_HEIGHT / 2.0f;
+static int isPointerHeld;
+
+void HOST_SetScene(const char *name)
+{
+    GAMEPAD_SetScene(name);
+#ifdef FLAKLYPA_TOUCH
+    TOUCH_SetScene(name);
 #endif
+}
+
+void HOST_SetDialog(int isOpen)
+{
+    GAMEPAD_SetDialog(isOpen);
+#ifdef FLAKLYPA_TOUCH
+    TOUCH_SetDialog(isOpen);
+#endif
+}
+
+void HOST_SetInProgress(int isStarted)
+{
+    GAMEPAD_SetInProgress(isStarted);
+}
+
+void HOST_SetTextInput(int isOpen)
+{
+#ifdef FLAKLYPA_TOUCH
+    TOUCH_SetTextDialog(isOpen);
+#else
+    (void)isOpen;
+#endif
+}
+
+void WINDOW_SetGamepadConnected(int isConnected)
+{
+#ifdef FLAKLYPA_TOUCH
+    TOUCH_SetGamepad(isConnected);
+#else
+    (void)isConnected;
+#endif
+}
 
 int WINDOW_Open(void)
 {
@@ -266,10 +308,12 @@ static void window_SetActive(int active)
     if (!isShown || active == isActive)
         return;
     isActive = active;
+    if (!active) {
 #ifdef FLAKLYPA_TOUCH
-    if (!active)
         TOUCH_ReleaseAll();
 #endif
+        GAMEPAD_ReleaseAll();
+    }
     AUDIO_Pause(!active);
     window_Post(WM_ACTIVATE, active, 0);
 }
@@ -288,8 +332,6 @@ static void window_PostKey(int code)
     if (code == VK_BACK || code == VK_TAB || code == VK_RETURN || code == VK_ESCAPE)
         window_Post(WM_CHAR, code, 0);
 }
-
-#ifdef FLAKLYPA_TOUCH
 
 void WINDOW_PressKey(int code, int isPressed)
 {
@@ -318,7 +360,12 @@ void WINDOW_ShowKeyboard(int shown)
 #endif
 }
 
+void WINDOW_ToggleKeyboard(void)
+{
+#ifdef SDL_PLATFORM_ANDROID
+    WINDOW_ShowKeyboard(!SDL_ScreenKeyboardShown(window));
 #endif
+}
 
 static void window_PressKey(const SDL_KeyboardEvent *event)
 {
@@ -346,32 +393,41 @@ static void window_EnterText(const char *text)
 
 static void window_MoveMouse(UINT message, float x, float y, SDL_MouseButtonFlags buttons)
 {
-    int column = SDL_clamp((int)x, 0, pictureWidth - 1);
-    int row = SDL_clamp((int)y, 0, pictureHeight - 1);
-
-#ifdef FLAKLYPA_TOUCH
-    pointerX = (float)column;
-    pointerY = (float)row;
-#endif
-    window_Post(message, buttons & SDL_BUTTON_LMASK ? MK_LBUTTON : 0, MAKELONG(column, row));
+    pointerX = SDL_clamp(x, 0.0f, pictureWidth - 1.0f);
+    pointerY = SDL_clamp(y, 0.0f, pictureHeight - 1.0f);
+    window_Post(message, buttons & SDL_BUTTON_LMASK ? MK_LBUTTON : 0, MAKELONG((int)pointerX, (int)pointerY));
 }
 
-#ifdef FLAKLYPA_TOUCH
+void WINDOW_MovePointer(float dx, float dy)
+{
+    window_MoveMouse(WM_MOUSEMOVE, pointerX + dx, pointerY + dy, isPointerHeld ? SDL_BUTTON_LMASK : 0);
+}
 
 void WINDOW_PressPointer(int button, int isPressed)
 {
+    static Uint64 lastPress;
+    static float lastX;
+    static float lastY;
+    Uint64 now = SDL_GetTicksNS();
+    int isDouble;
+
     if (button == SDL_BUTTON_RIGHT) {
         if (isPressed)
             window_MoveMouse(WM_RBUTTONDOWN, pointerX, pointerY, 0);
         return;
     }
-    if (!isPressed)
+    isPointerHeld = isPressed;
+    if (!isPressed) {
         window_MoveMouse(WM_LBUTTONUP, pointerX, pointerY, 0);
-    else
-        window_MoveMouse(WM_LBUTTONDOWN, pointerX, pointerY, SDL_BUTTON_LMASK);
+        return;
+    }
+    isDouble = lastPress && now - lastPress < DOUBLE_CLICK_TIME && SDL_fabsf(pointerX - lastX) < DOUBLE_CLICK_DISTANCE
+        && SDL_fabsf(pointerY - lastY) < DOUBLE_CLICK_DISTANCE;
+    lastPress = isDouble ? 0 : now;
+    lastX = pointerX;
+    lastY = pointerY;
+    window_MoveMouse(isDouble ? WM_LBUTTONDBLCLK : WM_LBUTTONDOWN, pointerX, pointerY, SDL_BUTTON_LMASK);
 }
-
-#endif
 
 static void window_PressButton(const SDL_MouseButtonEvent *event)
 {
@@ -492,6 +548,7 @@ static int window_HandleTouchEvent(SDL_Event *event)
 
 static void window_HandleEvent(SDL_Event *event)
 {
+    GAMEPAD_HandleEvent(event);
 #ifdef FLAKLYPA_TOUCH
     int isHandled = window_HandleTouchEvent(event);
 
@@ -549,6 +606,8 @@ static void window_ReadEvents(void)
 
     while (SDL_PollEvent(&event))
         window_HandleEvent(&event);
+    if (isActive)
+        GAMEPAD_Update();
 }
 
 BOOL PeekMessage(MSG *message, HWND handle, UINT first, UINT last, UINT flags)

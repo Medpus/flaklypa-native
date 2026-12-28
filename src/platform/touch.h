@@ -27,6 +27,9 @@ void TOUCH_SetDialog(int isOpen);
 /* For a dialog that needs text. The keyboard can be dismissed, so a button brings it back. */
 void TOUCH_SetTextDialog(int isOpen);
 
+/* While a gamepad is connected, on-screen buttons hide until the player taps VIS. */
+void TOUCH_SetGamepad(int isConnected);
+
 /* While the player moves buttons, fingers only drag buttons and the game stays paused. */
 int TOUCH_IsMoving(void);
 void TOUCH_StopMoving(void);
