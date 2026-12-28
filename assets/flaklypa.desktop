@@ -2,7 +2,7 @@
 Type=Application
 Name=Flåklypa Grand Prix
 Comment=Flåklypa Grand Prix fra 2000 og Gullutgaven fra 2002
-Exec=flaklypa
-Icon=flaklypa
+Exec=flaklypa-native
+Icon=flaklypa-native
 Categories=Game;KidsGame;
 Terminal=false

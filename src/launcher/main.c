@@ -287,8 +287,8 @@ int main(int argc, char *argv[])
     int result;
 
     if (!main_ReadOptions(&options, argc, argv))
-        return main_Fail("Bruk flaklypa [--data mappe] [--game mappe] [--original | --fixes] [scene] eller "
-                         "flaklypa [--data mappe] --import [kilder ...]",
+        return main_Fail("Bruk flaklypa-native [--data mappe] [--game mappe] [--original | --fixes] [scene] eller "
+                         "flaklypa-native [--data mappe] --import [kilder ...]",
             0);
     if (!main_FindDirectories(&options, user, game)) {
         SDL_snprintf(text, sizeof(text), "Mappa for spillet kunne ikke lages. (%s)", SDL_GetError());
