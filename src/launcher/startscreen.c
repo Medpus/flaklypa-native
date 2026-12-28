@@ -7,6 +7,7 @@
 #include "launcher/gamefiles.h"
 #include "launcher/import.h"
 #include "launcher/picker.h"
+#include "launcher/update.h"
 #include "platform/gamepad.h"
 
 #define TITLE "Flåklypa Grand Prix"
@@ -73,6 +74,7 @@ typedef enum {
     ACTION_HELP,
     ACTION_BACK,
     ACTION_DETAILS,
+    ACTION_UPDATE,
     ACTION_QUIT
 } Action;
 
@@ -115,6 +117,7 @@ typedef struct {
     int startsWhenChecked;
     int *fixes;
     int fixPage;
+    char updateVersion[32];
     ControlsPanel controls;
     Action result;
 } Screen;
@@ -133,6 +136,7 @@ static const SDL_Color green = {43, 128, 82, 255};
 static const SDL_Color red = {173, 46, 32, 255};
 
 static Uint32 selectionEvent;
+static Uint32 updateEvent;
 
 static int startscreen_HasSidebar(const Screen *screen)
 {
@@ -447,6 +451,9 @@ static void startscreen_Act(Screen *screen, Action action)
     case ACTION_DETAILS:
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, TITLE, screen->message, screen->window);
         break;
+    case ACTION_UPDATE:
+        UPDATE_OpenPage();
+        break;
     case ACTION_MODE_FIXED:
     case ACTION_MODE_ORIGINAL:
         if (screen->fixes)
@@ -522,6 +529,8 @@ static void startscreen_PlaceButtons(Screen *screen)
         if (screen->page == PAGE_READY) {
             startscreen_AddButton(screen, ACTION_MODE_FIXED, "Forbedret", CONTENT_LEFT, 144, 256, 104);
             startscreen_AddButton(screen, ACTION_MODE_ORIGINAL, "Original", CONTENT_LEFT + 272, 144, 256, 104);
+            if (!screen->notice && *screen->updateVersion)
+                startscreen_AddButton(screen, ACTION_UPDATE, "Last ned", 644, 442, 112, 36);
         } else if (screen->page == PAGE_FIXES) {
             int pages = startscreen_FixPageCount();
 
@@ -758,6 +767,12 @@ static void startscreen_DrawReadyPage(const Screen *screen)
     if (screen->notice) {
         CANVAS_Box(CONTENT_LEFT, 438, CONTENT_WIDTH, 44, 8, lightBlue);
         CANVAS_Write(screen->notice, CONTENT_LEFT + 14, 450, CANVAS_REGULAR, 14, darkBlue);
+    } else if (*screen->updateVersion) {
+        char updateText[64];
+
+        SDL_snprintf(updateText, sizeof(updateText), "Ny versjon %s er tilgjengelig.", screen->updateVersion);
+        CANVAS_Box(CONTENT_LEFT, 434, CONTENT_WIDTH, 52, 8, lightBlue);
+        CANVAS_Write(updateText, CONTENT_LEFT + 16, 450, CANVAS_BOLD, 14, darkBlue);
     }
 }
 
@@ -838,6 +853,8 @@ static void startscreen_DrawFooterHint(const Screen *screen)
         hint = "Les direkte fra CD-stasjonen.";
     else if (action == ACTION_HELP)
         hint = "Vis hjelp med spillfiler (F1).";
+    else if (action == ACTION_UPDATE)
+        hint = "Åpner siste utgivelse på GitHub.";
     if (hint)
         CANVAS_WriteLines(hint, CONTENT_LEFT, 548, 370, CANVAS_REGULAR, 13, muted);
 }
@@ -1027,6 +1044,10 @@ static void startscreen_PressKey(Screen *screen, const SDL_KeyboardEvent *event)
 static void startscreen_HandleEvent(Screen *screen, const SDL_Event *event)
 {
     GAMEPAD_HandleEvent(event);
+    if (event->type == updateEvent) {
+        UPDATE_GetVersion(screen->updateVersion, sizeof(screen->updateVersion));
+        return;
+    }
     if (event->type == selectionEvent) {
         Selection *selection = event->user.data1;
 
@@ -1137,6 +1158,8 @@ int STARTSCREEN_Show(SDL_Window *window, SDL_Renderer *renderer, const char *dir
         return -1;
     if (!selectionEvent)
         selectionEvent = SDL_RegisterEvents(1);
+    if (!updateEvent)
+        updateEvent = SDL_RegisterEvents(1);
     screen.window = window;
     screen.renderer = renderer;
     screen.directory = directory;
@@ -1144,6 +1167,8 @@ int STARTSCREEN_Show(SDL_Window *window, SDL_Renderer *renderer, const char *dir
     screen.files = files;
     screen.fixes = fixes;
     CONTROLS_Init(&screen.controls);
+    UPDATE_Start(updateEvent);
+    UPDATE_GetVersion(screen.updateVersion, sizeof(screen.updateVersion));
     SDL_GetRenderLogicalPresentation(renderer, &width, &height, &presentation);
     SDL_SetRenderLogicalPresentation(renderer, 0, 0, SDL_LOGICAL_PRESENTATION_DISABLED);
     SDL_GetWindowSize(window, &windowWidth, &windowHeight);
@@ -1163,6 +1188,7 @@ int STARTSCREEN_Show(SDL_Window *window, SDL_Renderer *renderer, const char *dir
     else
         startscreen_Inspect(&screen, !files || hasScene);
     startscreen_Run(&screen);
+    UPDATE_Stop();
     if (screen.import) {
         IMPORT_Cancel(screen.import);
         IMPORT_Close(screen.import);

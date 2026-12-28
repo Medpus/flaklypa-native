@@ -68,4 +68,44 @@ void ANDROID_PrintFile(const char *path)
     (*env)->DeleteLocalRef(env, activity);
 }
 
+int ANDROID_FetchRedirect(const char *url, char *location, size_t size)
+{
+    JNIEnv *env = SDL_GetAndroidJNIEnv();
+    jobject activity = SDL_GetAndroidActivity();
+    jclass type;
+    jstring target;
+    int found = 0;
+
+    if (!env || !activity || !url || !location || !size)
+        return 0;
+    type = (*env)->GetObjectClass(env, activity);
+    target = (*env)->NewStringUTF(env, url);
+    if (type && target) {
+        jmethodID method = (*env)->GetMethodID(env, type, "fetchRedirect", "(Ljava/lang/String;)Ljava/lang/String;");
+
+        if (method) {
+            jstring result = (jstring)(*env)->CallObjectMethod(env, activity, method, target);
+
+            if ((*env)->ExceptionCheck(env)) {
+                (*env)->ExceptionClear(env);
+            } else if (result) {
+                const char *text = (*env)->GetStringUTFChars(env, result, NULL);
+
+                if (text) {
+                    SDL_strlcpy(location, text, size);
+                    (*env)->ReleaseStringUTFChars(env, result, text);
+                    found = *location != '\0';
+                }
+                (*env)->DeleteLocalRef(env, result);
+            }
+        }
+    }
+    if (target)
+        (*env)->DeleteLocalRef(env, target);
+    if (type)
+        (*env)->DeleteLocalRef(env, type);
+    (*env)->DeleteLocalRef(env, activity);
+    return found;
+}
+
 #endif

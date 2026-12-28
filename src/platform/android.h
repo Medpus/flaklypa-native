@@ -10,3 +10,6 @@ void ANDROID_GetSafeInsets(int *left, int *top, int *right, int *bottom);
 
 /* Opens the system print dialog, which can also save the page as PDF. */
 void ANDROID_PrintFile(const char *path);
+
+/* Performs an HTTP HEAD request without following redirects and copies the Location header. */
+int ANDROID_FetchRedirect(const char *url, char *location, size_t size);

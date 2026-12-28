@@ -24,6 +24,8 @@ import org.libsdl.app.SDLActivity;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -262,5 +264,25 @@ public class FlaklypaActivity extends SDLActivity {
             if (manager != null)
                 manager.print(new File(path).getName(), new PdfAdapter(new File(path)), attributes);
         });
+    }
+
+    /** Called by the launcher on a background thread. Returns the Location header or null. */
+    public String fetchRedirect(String target) {
+        HttpURLConnection connection = null;
+
+        try {
+            connection = (HttpURLConnection) new URL(target).openConnection();
+            connection.setRequestMethod("HEAD");
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(4000);
+            connection.setReadTimeout(4000);
+            connection.setRequestProperty("User-Agent", "flaklypa-native");
+            return connection.getHeaderField("Location");
+        } catch (IOException | RuntimeException e) {
+            return null;
+        } finally {
+            if (connection != null)
+                connection.disconnect();
+        }
     }
 }
