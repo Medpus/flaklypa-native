@@ -1,4 +1,4 @@
-package no.flaklyparecomp.flaklypa;
+package no.flaklypanative.flaklypa;
 
 import android.os.Bundle;
 import android.os.CancellationSignal;
@@ -13,7 +13,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 
-/** Hands a finished PDF file with one page to the printer. */
+/** Hands a finished single-page PDF file to the Android print framework. */
 class PdfAdapter extends PrintDocumentAdapter {
     private final File file;
 
@@ -24,6 +24,10 @@ class PdfAdapter extends PrintDocumentAdapter {
     @Override
     public void onLayout(PrintAttributes before, PrintAttributes after, CancellationSignal signal,
         LayoutResultCallback callback, Bundle extras) {
+        if (signal.isCanceled()) {
+            callback.onLayoutCancelled();
+            return;
+        }
         callback.onLayoutFinished(new PrintDocumentInfo.Builder(file.getName())
             .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).setPageCount(1).build(), false);
     }
@@ -35,8 +39,13 @@ class PdfAdapter extends PrintDocumentAdapter {
 
         try (FileInputStream in = new FileInputStream(file);
                 FileOutputStream out = new FileOutputStream(destination.getFileDescriptor())) {
-            for (int size = in.read(buffer); size > 0; size = in.read(buffer))
+            for (int size = in.read(buffer); size > 0; size = in.read(buffer)) {
+                if (signal.isCanceled()) {
+                    callback.onWriteCancelled();
+                    return;
+                }
                 out.write(buffer, 0, size);
+            }
             callback.onWriteFinished(new PageRange[] {PageRange.ALL_PAGES});
         } catch (IOException e) {
             callback.onWriteFailed(e.getMessage());

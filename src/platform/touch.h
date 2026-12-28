@@ -2,10 +2,9 @@
 
 #include <SDL3/SDL.h>
 
-/* Lets the game be played with fingers. The first finger is the mouse and a second one is its right button. The parts
-   of the game that need a keyboard get buttons on top of the picture, and the player can move them. */
+/* Lets the game be played with fingers. The first finger acts as the mouse and a second finger sends a right-click at
+   the first finger's position. Scenes that need keys or right-click get movable on-screen buttons. */
 
-/* What a finger does with the mouse */
 typedef enum {
     TOUCH_NOTHING,
     TOUCH_PRESS,
@@ -15,35 +14,32 @@ typedef enum {
     TOUCH_RELEASE
 } TouchAction;
 
-/* The path is the file that keeps where the player wants the buttons. */
+/* The path is the file that keeps button positions and visibility per layout. */
 void TOUCH_Open(const char *path);
+void TOUCH_Close(void);
 
 /* Shows the buttons that belong to a scene. The name is NULL between scenes. */
 void TOUCH_SetScene(const char *name);
 
-/* Dialogs only need the mouse, so the buttons make way for them. A dialog can open another one. */
+/* Dialogs only need the mouse, so game buttons make way for them. Dialogs can nest. */
 void TOUCH_SetDialog(int isOpen);
-int TOUCH_HasDialog(void);
 
-/* For a dialog that needs text. The keyboard can be closed, so there is a button that opens it again. */
+/* For a dialog that needs text. The keyboard can be dismissed, so a button brings it back. */
 void TOUCH_SetTextDialog(int isOpen);
 
-/* A gamepad does the same as the buttons, so they are hidden while one is connected. A touch of the screen shows the
-   button that brings them back for a moment. */
-void TOUCH_SetGamepad(int isConnected);
-
-/* While the player moves the buttons, fingers only do that, and the game is to be paused. */
+/* While the player moves buttons, fingers only drag buttons and the game stays paused. */
 int TOUCH_IsMoving(void);
 void TOUCH_StopMoving(void);
 
-/* The position of the finger is in parts of the window, and width and height are the size of the window. Fingers on
-   buttons press keys through WINDOW_PressKey. */
-TouchAction TOUCH_HandleFinger(const SDL_TouchFingerEvent *finger, float width, float height);
+/* Handles a touch event in window pixels. Writes the picture-space source pixel coordinates into outX and outY when a
+   mouse action is returned. Fingers on buttons press keys through WINDOW_PressKey. */
+TouchAction TOUCH_HandleFinger(const SDL_TouchFingerEvent *finger, float width, float height, const SDL_FRect *safeArea,
+    float scale, float *outX, float *outY);
 void TOUCH_ReleaseAll(void);
 int TOUCH_IsKeyDown(int key);
 
-/* Draws the buttons in the pixels of the window. */
-void TOUCH_Draw(SDL_Renderer *renderer, float width, float height);
+/* Draws the buttons in the pixels of the window, keeping them inside safeArea. */
+void TOUCH_Draw(SDL_Renderer *renderer, float width, float height, const SDL_FRect *safeArea, float scale);
 
 /* The renderer has lost its textures. */
 void TOUCH_ResetTextures(void);

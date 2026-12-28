@@ -1,7 +1,8 @@
 #include "platform/keys.h"
 
-#include "platform/gamepad.h"
+#ifdef FLAKLYPA_TOUCH
 #include "platform/touch.h"
+#endif
 #include "platform/windows.h"
 
 #define KEY_DOWN_MASK 0x8000
@@ -85,8 +86,10 @@ short GetAsyncKeyState(int key)
     int count, i;
     const bool *pressed = SDL_GetKeyboardState(&count);
 
-    if (TOUCH_IsKeyDown(key) || GAMEPAD_IsKeyDown(key))
+#ifdef FLAKLYPA_TOUCH
+    if (TOUCH_IsKeyDown(key))
         return (short)KEY_DOWN_MASK;
+#endif
     for (i = 0; i < count; i++) {
         if (pressed[i] && KEYS_GetCode(i, SDL_GetKeyFromScancode(i, SDL_KMOD_NONE, true), modifiers) == key)
             return (short)KEY_DOWN_MASK;

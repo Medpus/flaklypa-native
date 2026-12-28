@@ -10,9 +10,10 @@ def source = rootDir.parentFile
 def numbers = (new File(source, 'CMakeLists.txt').text =~ /VERSION (\d+)\.(\d+)\.(\d+) LANGUAGES/)[0]
 def sdl = (new File(source, 'cmake/Libraries.cmake').text
     =~ /URL (\S+\/(SDL3-[\d.]+)\.tar\.gz)\s+URL_HASH SHA256=(\w+)/)[0]
-def sdlDirectory = new File(rootDir, ".sdl/${sdl[2]}")
+def sdlDirectory = findProperty('sdlSourceDir') ? new File(findProperty('sdlSourceDir').toString())
+    : new File(rootDir, ".sdl/${sdl[2]}")
 
-// The app needs the Java part of SDL, which has to be there before CMake would have downloaded it.
+// The app needs the Java part of SDL before CMake runs. Pass -PsdlSourceDir=... for offline builds.
 if (!sdlDirectory.exists()) {
     def download = new File(rootDir, ".sdl/${sdl[2]}.tar.gz")
 
@@ -34,21 +35,54 @@ if (!sdlDirectory.exists()) {
 }
 
 // To publish the app, sign it with your own key: keystore.properties has storeFile, storePassword, keyAlias and
-// keyPassword. Without it the debug key of this machine is used, which is fine for your own tablet.
+// keyPassword. Without it the debug key of this machine is used.
 def keystore = new Properties()
-def keystoreFile = rootProject.file('keystore.properties')
+def keystoreFile = findProperty('keystoreProperties') ? new File(findProperty('keystoreProperties').toString())
+    : rootProject.file('keystore.properties')
 if (keystoreFile.exists()) {
     keystoreFile.withInputStream { keystore.load(it) }
 }
 
-def assets = layout.buildDirectory.dir('generated/licenses').get().asFile
+def generatedAssets = layout.buildDirectory.dir('generated/licenses').get().asFile
+def generatedRes = layout.buildDirectory.dir('generated/icon_res').get().asFile
+
+def copyAppIcon = tasks.register('copyAppIcon', Copy) {
+    from new File(source, 'assets/icon.png')
+    into new File(generatedRes, 'mipmap-xxxhdpi')
+}
+
+def cmakeArguments = [
+    "-DFETCHCONTENT_SOURCE_DIR_SDL3=${sdlDirectory}",
+    "-DANDROID_ASSETS_DIR=${generatedAssets}",
+    '-DANDROID_STL=c++_static',
+    '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
+]
+if (findProperty('depsDir')) {
+    def depsDir = new File(findProperty('depsDir').toString())
+    def findDep = { prefix ->
+        def match = depsDir.listFiles()?.find { it.isDirectory() && it.name.startsWith(prefix) }
+        if (!match) {
+            throw new GradleException("Could not find ${prefix}* in ${depsDir}")
+        }
+        return match
+    }
+    cmakeArguments += [
+        '-DFETCHCONTENT_FULLY_DISCONNECTED=ON',
+        "-DFETCHCONTENT_SOURCE_DIR_FREETYPE=${findDep('freetype-')}",
+        "-DFETCHCONTENT_SOURCE_DIR_ZLIB=${findDep('zlib-')}",
+        "-DFETCHCONTENT_SOURCE_DIR_XZ=${findDep('xz-')}",
+        "-DFETCHCONTENT_SOURCE_DIR_LIBARCHIVE=${findDep('libarchive-')}",
+    ]
+}
 
 android {
-    namespace = 'no.flaklyparecomp.flaklypa'
+    namespace = 'no.flaklypanative.flaklypa'
     compileSdk = 35
-    ndkVersion = '28.2.13676358'
+    if (findProperty('ndkVersion')) {
+        ndkVersion = findProperty('ndkVersion').toString()
+    }
     defaultConfig {
-        applicationId = 'no.flaklyparecomp.flaklypa'
+        applicationId = 'no.flaklypanative.flaklypa'
         minSdk = 21
         targetSdk = 35
         versionCode = numbers[1].toInteger() * 10000 + numbers[2].toInteger() * 100 + numbers[3].toInteger()
@@ -59,8 +93,7 @@ android {
         }
         externalNativeBuild {
             cmake {
-                arguments "-DFETCHCONTENT_SOURCE_DIR_SDL3=${sdlDirectory}", "-DANDROID_ASSETS_DIR=${assets}",
-                    '-DANDROID_STL=c++_static'
+                arguments(*cmakeArguments)
                 targets 'flaklypa'
             }
         }
@@ -68,7 +101,7 @@ android {
     signingConfigs {
         if (keystoreFile.exists()) {
             release {
-                storeFile = rootProject.file(keystore['storeFile'])
+                storeFile = new File(keystoreFile.parentFile, keystore['storeFile'])
                 storePassword = keystore['storePassword']
                 keyAlias = keystore['keyAlias']
                 keyPassword = keystore['keyPassword']
@@ -83,22 +116,28 @@ android {
     externalNativeBuild {
         cmake {
             path = new File(source, 'CMakeLists.txt')
-            version = '3.31.6'
+            if (findProperty('cmakeVersion')) {
+                version = findProperty('cmakeVersion').toString()
+            }
         }
     }
     sourceSets.main {
         java.srcDir new File(sdlDirectory, 'android-project/app/src/main/java')
-        it.assets.srcDir assets
+        assets.srcDir generatedAssets
+        res.srcDir generatedRes
     }
     lint {
         checkReleaseBuilds = false
     }
 }
 
-// CMake puts the licenses among the assets.
+// CMake puts the licenses among the assets, and copyAppIcon stages assets/icon.png before any resource tasks run.
 tasks.configureEach { task ->
-    def match = task.name =~ /^merge(\w+)Assets$/
-    if (match.matches()) {
-        task.dependsOn(tasks.matching { it.name == "externalNativeBuild${match.group(1)}" })
+    def assetMatch = task.name =~ /^merge(\w+)Assets$/
+    if (assetMatch.matches()) {
+        task.dependsOn(tasks.matching { it.name == "externalNativeBuild${assetMatch.group(1)}" })
+    }
+    if (task.name =~ /^(?:generate|merge|map|package)\w*(?:Resources|SourceSetPaths)$/) {
+        task.dependsOn(copyAppIcon)
     }
 }

@@ -1,10 +1,11 @@
-package no.flaklyparecomp.flaklypa;
+package no.flaklypanative.flaklypa;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -14,6 +15,7 @@ import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
 import android.util.Log;
+import android.view.DisplayCutout;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 
@@ -26,23 +28,25 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Runs the game, and gives it what Android only offers to Java: choosing files, printing and the keyboard. */
+/** Runs the game and bridges Android APIs that require Java: SAF file picking, printing, insets and keyboard height. */
 public class FlaklypaActivity extends SDLActivity {
     private static final String TAG = "flaklypa";
     private static final int CHOOSE_FILES = 1001;
     private static final int CHOOSE_DIRECTORY = 1002;
 
-    /* The game looks three directories down for one that has the directories of the game. */
+    /* The game looks three directories down for a folder that holds the game directories. */
     private static final int MAX_DEPTH = 7;
     private static final int MAX_FILES = 20000;
     private static final int MAX_NAME = 80;
 
     private int fileCount;
 
-    /** A null list means that the files could not be chosen, and an empty one that the user changed their mind. */
+    /** Null means no file picker was available; empty means the user cancelled. */
     private static native void finishChoice(String[] paths);
 
     private static native void setKeyboardHeight(int height);
+
+    private static native void setSafeInsets(int left, int top, int right, int bottom);
 
     @Override
     protected String[] getLibraries() {
@@ -54,20 +58,51 @@ public class FlaklypaActivity extends SDLActivity {
         super.onCreate(state);
         if (mBrokenLibraries)
             return;
-        /* Gamepads move the focus of the system, which would put a frame around the picture. */
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
             mSurface.setDefaultFocusHighlightEnabled(false);
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
-            return;
-        /* The game makes room for the keyboard itself. Older systems move the whole picture instead. */
-        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
-        getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
-            setKeyboardHeight(insets.getInsets(WindowInsets.Type.ime()).bottom);
-            return view.onApplyWindowInsets(insets);
-        });
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            /* The game shrinks and shifts its picture above the keyboard on Android 11+. */
+            getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            getWindow().getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+                reportInsets(insets);
+                return view.onApplyWindowInsets(insets);
+            });
+            getWindow().getDecorView().requestApplyInsets();
+        }
     }
 
-    /** The game is made to run once, so the next start needs a new process. */
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && !mBrokenLibraries && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+            getWindow().getDecorView().requestApplyInsets();
+    }
+
+    private static void reportInsets(WindowInsets insets) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Insets ime = insets.getInsets(WindowInsets.Type.ime());
+            Insets cutout = insets.getInsets(WindowInsets.Type.displayCutout());
+            Insets gestures = insets.getInsets(WindowInsets.Type.systemGestures());
+            int left = Math.max(cutout.left, gestures.left);
+            int right = Math.max(cutout.right, gestures.right);
+
+            setKeyboardHeight(ime.bottom);
+            setSafeInsets(left, cutout.top, right, cutout.bottom);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            DisplayCutout cutout = insets.getDisplayCutout();
+
+            if (cutout != null) {
+                setSafeInsets(cutout.getSafeInsetLeft(), cutout.getSafeInsetTop(), cutout.getSafeInsetRight(),
+                    cutout.getSafeInsetBottom());
+            } else {
+                setSafeInsets(0, 0, 0, 0);
+            }
+        }
+    }
+
+    /** The decompiled game relies on static state, so the next launch needs a fresh process. */
     @Override
     protected void onDestroy() {
         super.onDestroy();
@@ -90,13 +125,13 @@ public class FlaklypaActivity extends SDLActivity {
     }
 
     private void choose(Intent intent, int request) {
-        /* The game jumps around in the files, which must be on the tablet for that. */
+        /* Seeking inside archives and disc images requires local files. */
         intent.putExtra(Intent.EXTRA_LOCAL_ONLY, true);
         runOnUiThread(() -> {
             try {
                 startActivityForResult(intent, request);
             } catch (ActivityNotFoundException e) {
-                Log.e(TAG, "No program to choose files with", e);
+                Log.e(TAG, "No file picker available", e);
                 finishChoice(null);
             }
         });
@@ -114,7 +149,7 @@ public class FlaklypaActivity extends SDLActivity {
         new Thread(() -> finishChoice(layOut(request, data)), "choice").start();
     }
 
-    /** Makes a copy of what was chosen where each file only holds the address of the document. */
+    /** Mirrors the chosen directory tree in cache where each file contains only its SAF document URI. */
     private String[] layOut(int request, Intent data) {
         File root = new File(getCacheDir(), "chosen");
         List<String> paths = new ArrayList<>();
@@ -135,8 +170,7 @@ public class FlaklypaActivity extends SDLActivity {
                     paths.add(addDocument(document, root).getPath());
             }
         } catch (IOException | RuntimeException e) {
-            /* The program that has the files can fail in any way. The game tells that it did not find what it needs. */
-            Log.e(TAG, "Could not read what was chosen", e);
+            Log.e(TAG, "Could not read selected documents", e);
             if (paths.isEmpty())
                 paths.add(root.getPath());
         }
@@ -154,7 +188,7 @@ public class FlaklypaActivity extends SDLActivity {
         return documents;
     }
 
-    /** Files that belong together, such as BIN and CUE, must end up next to each other. */
+    /** Companion files such as BIN and CUE must end up in the same folder. */
     private File addDocument(Uri document, File root) throws IOException {
         String name = clean(findName(document, OpenableColumns.DISPLAY_NAME));
         File file = new File(new File(root, "1"), name);
@@ -201,7 +235,7 @@ public class FlaklypaActivity extends SDLActivity {
         }
     }
 
-    /** The name comes from another program and must stay inside the directory. The end of it tells the type. */
+    /** Sanitizes a document name from an external provider while keeping its extension. */
     private static String clean(String name) {
         String cleaned = name == null ? "" : name.replaceAll("[/\\\\\\p{Cntrl}\\p{Cs}\\p{So}]", "_");
 

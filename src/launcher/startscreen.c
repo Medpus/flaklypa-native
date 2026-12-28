@@ -1,12 +1,10 @@
 #include "launcher/startscreen.h"
 
 #include "launcher/canvas.h"
-#include "launcher/controls.h"
 #include "launcher/drives.h"
 #include "launcher/gamefiles.h"
 #include "launcher/import.h"
 #include "launcher/picker.h"
-#include "platform/gamepad.h"
 
 #define TITLE "Flåklypa Grand Prix"
 #define MESSAGE_SIZE 5120
@@ -22,7 +20,8 @@
 
 #ifdef SDL_PLATFORM_ANDROID
 #define HAS_DRIVES 0
-#define DROP_HINT "«Velg filer» åpner RAR, ZIP, 7z og CD-filer. «Velg mappe» trenger en egen mappe, ikke selve Nedlastinger."
+#define DROP_HINT \
+    "«Velg filer» åpner RAR, ZIP, 7z og CD-filer. «Velg mappe» trenger en egen mappe, ikke selve Nedlastinger."
 #define NO_PICKER_HINT "Filvelgeren kunne ikke åpnes. Sjekk at appen Filer er slått på."
 #else
 #define HAS_DRIVES 1
@@ -47,7 +46,6 @@ typedef enum {
     ACTION_MANAGE,
     ACTION_KEEP,
     ACTION_PLAY,
-    ACTION_CONTROLS,
     ACTION_HELP,
     ACTION_BACK,
     ACTION_DETAILS,
@@ -370,11 +368,6 @@ static void startscreen_Act(Screen *screen, Action action)
     case ACTION_KEEP:
         startscreen_Keep(screen);
         break;
-    case ACTION_CONTROLS:
-        screen->hovered = ACTION_NONE;
-        if (!CONTROLS_Show(screen->renderer))
-            screen->result = ACTION_QUIT;
-        break;
     case ACTION_CHECK:
         startscreen_Import(screen, NULL, 0);
         break;
@@ -432,8 +425,6 @@ static void startscreen_PlaceButtons(Screen *screen)
         startscreen_AddButton(screen, ACTION_PLAY, "Spill", 389, BUTTON_TOP, 131, BUTTON_HEIGHT);
         if (screen->files)
             startscreen_AddButton(screen, ACTION_MANAGE, "Spillfiler…", 260, BUTTON_TOP, 119, BUTTON_HEIGHT);
-        startscreen_AddButton(screen, ACTION_CONTROLS, "Håndkontroll…", screen->files ? 131 : 260, BUTTON_TOP, 119,
-            BUTTON_HEIGHT);
         return;
     }
     if (screen->canRetry) {
@@ -556,9 +547,9 @@ static void startscreen_DrawHelp(void)
         CANVAS_Write("Les fra CD", MARGIN, 206, CANVAS_BOLD, 14, ink);
         CANVAS_Write("Sett inn og les én plate om gangen.", 146, 206, CANVAS_REGULAR, 14, muted);
     } else {
-        CANVAS_Write("Nettbrett", MARGIN, 206, CANVAS_BOLD, 14, ink);
-        CANVAS_WriteLines("Kopier filene til nettbrettet først, for eksempel med en USB-kabel.", 146, 206,
-            CANVAS_WIDTH - 146 - MARGIN, CANVAS_REGULAR, 14, muted);
+        CANVAS_Write("Android", MARGIN, 206, CANVAS_BOLD, 14, ink);
+        CANVAS_WriteLines("Kopier spillfilene til telefonen eller nettbrettet først, for eksempel med USB-kabel.", 146,
+            206, CANVAS_WIDTH - 146 - MARGIN, CANVAS_REGULAR, 14, muted);
     }
 }
 
@@ -576,21 +567,6 @@ static void startscreen_DrawProgress(const Screen *screen)
         CANVAS_Box(MARGIN, 181, INNER_WIDTH * progress, 8, 4, blue);
 }
 
-/* The name of the first gamepad, so the player can see that it was found */
-static const char *startscreen_GetGamepad(void)
-{
-    static char text[128];
-    const char *name = NULL;
-    int i;
-
-    for (i = 0; !name && i < GAMEPAD_COUNT; i++)
-        name = GAMEPAD_GetName(i);
-    if (!name)
-        return NULL;
-    SDL_snprintf(text, sizeof(text), "Håndkontroll: %.60s", name);
-    return text;
-}
-
 static void startscreen_DrawStatus(const Screen *screen)
 {
     const char *title = "Legg til spillfilene";
@@ -599,7 +575,7 @@ static void startscreen_DrawStatus(const Screen *screen)
 
     if (screen->page == PAGE_READY) {
         title = "Klart til å spille";
-        hint = screen->notice ? screen->notice : startscreen_GetGamepad();
+        hint = screen->notice;
     } else if (screen->page == PAGE_FILES) {
         title = screen->warning ? "Ingen filer ble byttet." : "Spillfiler";
         hint = "Velg nye filer for å bytte. Lagrede spill beholdes.";
@@ -620,8 +596,6 @@ static void startscreen_DrawStatus(const Screen *screen)
         hint = "Venter på filvalg …";
     else if (screen->warning)
         hint = screen->warning;
-    else if (action == ACTION_CONTROLS)
-        hint = "Velg hva knappene på håndkontrollen gjør.";
     else if (action == ACTION_MANAGE)
         hint = "Kontroller spillfilene eller velg nye.";
     else if (action == ACTION_CHECK && screen->page == PAGE_FILES)
@@ -737,20 +711,6 @@ static void startscreen_PressKey(Screen *screen, const SDL_KeyboardEvent *event)
     }
 }
 
-/* The gamepad does the same as the keyboard, but it does not quit by accident. */
-static void startscreen_PressGamepad(Screen *screen, int input)
-{
-    SDL_KeyboardEvent event;
-
-    SDL_zero(event);
-    event.key = GAMEPAD_GetMenuKey(input);
-    if (event.key == SDLK_ESCAPE && !screen->showsHelp && !screen->import
-        && (screen->page == PAGE_READY || screen->page == PAGE_INSTALL))
-        return;
-    if (event.key)
-        startscreen_PressKey(screen, &event);
-}
-
 static void startscreen_HandleEvent(Screen *screen, const SDL_Event *event)
 {
     if (event->type == selectionEvent) {
@@ -763,19 +723,10 @@ static void startscreen_HandleEvent(Screen *screen, const SDL_Event *event)
         SDL_free(selection);
         return;
     }
-    GAMEPAD_HandleEvent(event);
     switch (event->type) {
     case SDL_EVENT_QUIT:
         startscreen_Act(screen, ACTION_QUIT);
         break;
-    case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
-    case SDL_EVENT_GAMEPAD_AXIS_MOTION: {
-        int input = GAMEPAD_GetPressed(event);
-
-        if (!screen->isChoosing && input != GAMEPAD_NONE)
-            startscreen_PressGamepad(screen, input);
-        break;
-    }
     case SDL_EVENT_DROP_BEGIN:
         screen->isDragging = startscreen_CanChoose(screen);
         break;
@@ -803,6 +754,8 @@ static void startscreen_HandleEvent(Screen *screen, const SDL_Event *event)
             break;
         if (!screen->isChoosing && screen->pressed == startscreen_FindButton(screen, event->button.x, event->button.y))
             startscreen_Act(screen, screen->pressed);
+        if (event->button.which == SDL_TOUCH_MOUSEID)
+            screen->hovered = ACTION_NONE;
         screen->pressed = ACTION_NONE;
         break;
     case SDL_EVENT_KEY_DOWN:

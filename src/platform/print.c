@@ -213,13 +213,14 @@ static int print_WritePdf(FILE *file, const Page *page)
 
 #ifdef SDL_PLATFORM_ANDROID
 
-/* Other programs cannot read the files of this one. */
+/* Other apps cannot read files inside private app storage directly. */
 static void print_Open(const char *path)
 {
     char real[PATH_SIZE];
 
-    if (FILES_Resolve(path, real, sizeof(real)))
-        ANDROID_PrintFile(real);
+    if (SDL_GetEnvironmentVariable(SDL_GetEnvironment(), "FGP_NO_OPEN") || !FILES_Resolve(path, real, sizeof(real)))
+        return;
+    ANDROID_PrintFile(real);
 }
 
 #else

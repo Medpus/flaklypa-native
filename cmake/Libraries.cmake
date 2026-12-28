@@ -3,7 +3,7 @@
 include(FetchContent)
 
 if(ANDROID)
-    # The Java part of SDL loads the library by its name.
+    # The Java part of SDL loads libSDL3.so by name.
     set(SDL_SHARED ON)
     set(SDL_STATIC OFF)
     set(FETCHCONTENT_TRY_FIND_PACKAGE_MODE NEVER)

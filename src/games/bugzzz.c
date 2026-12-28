@@ -24,7 +24,6 @@
 #include "gui/button.h"
 #include "gui/label.h"
 #include "menus/tournament.h"
-#include "platform/gamepad.h"
 
 #define BUTTON_HELP 0x1f
 #define BUTTON_EXIT 0x20
@@ -2407,20 +2406,13 @@ static void bugzzz_StoreSegment(Segment *segment, Segment *leader)
 
 static void bugzzz_Steer(Bug *bug)
 {
-    int player = 0;
-    int i;
-
-    /* The players choose their colors, and the gamepads go to those who take part. */
-    for (i = 0; &bugs[i] != bug; i++) {
-        player += playing[i];
-    }
-    if (EVENT_IsKeyDown(bug->leftKey) || GAMEPAD_IsDown(GAMEPAD_LEFT, player, playerCount)) {
+    if (EVENT_IsKeyDown(bug->leftKey)) {
         bug->angle += frameScale * TURN_SPEED;
     }
-    if (EVENT_IsKeyDown(bug->rightKey) || GAMEPAD_IsDown(GAMEPAD_RIGHT, player, playerCount)) {
+    if (EVENT_IsKeyDown(bug->rightKey)) {
         bug->angle -= frameScale * TURN_SPEED;
     }
-    if (EVENT_IsKeyDown(bug->fireKey) || GAMEPAD_IsDown(GAMEPAD_ACTION, player, playerCount)) {
+    if (EVENT_IsKeyDown(bug->fireKey)) {
         bugzzz_Shoot(bug, spreadShot);
     }
 }

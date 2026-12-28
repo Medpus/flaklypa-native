@@ -6,50 +6,68 @@
 
 static SDL_DialogFileCallback finish;
 
-/* Android gives access to documents and not to files. FlaklypaActivity lays out a copy of the directories the user has
-   chosen, where each file only holds the address of the document. */
+/* Android exposes chosen files as SAF document URIs rather than POSIX paths. FlaklypaActivity mirrors the chosen
+   directory structure in cache where each file stores its document URI. */
 static void picker_Show(const char *method, SDL_DialogFileCallback callback)
 {
     JNIEnv *env = SDL_GetAndroidJNIEnv();
     jobject activity = SDL_GetAndroidActivity();
-    jclass type = (*env)->GetObjectClass(env, activity);
+    jclass type;
 
+    if (!env || !activity) {
+        callback(NULL, NULL, -1);
+        return;
+    }
+    type = (*env)->GetObjectClass(env, activity);
     finish = callback;
-    (*env)->CallVoidMethod(env, activity, (*env)->GetMethodID(env, type, method, "()V"));
-    (*env)->DeleteLocalRef(env, type);
+    if (type) {
+        jmethodID id = (*env)->GetMethodID(env, type, method, "()V");
+
+        if (id)
+            (*env)->CallVoidMethod(env, activity, id);
+        else
+            callback(NULL, NULL, -1);
+        (*env)->DeleteLocalRef(env, type);
+    } else {
+        callback(NULL, NULL, -1);
+    }
     (*env)->DeleteLocalRef(env, activity);
 }
 
 void PICKER_ChooseFiles(SDL_Window *window, SDL_DialogFileCallback callback)
 {
+    (void)window;
     picker_Show("chooseFiles", callback);
 }
 
 void PICKER_ChooseDirectory(SDL_Window *window, SDL_DialogFileCallback callback)
 {
+    (void)window;
     picker_Show("chooseDirectory", callback);
 }
 
-JNIEXPORT void JNICALL Java_no_flaklyparecomp_flaklypa_FlaklypaActivity_finishChoice(JNIEnv *env, jclass type,
+JNIEXPORT void JNICALL Java_no_flaklypanative_flaklypa_FlaklypaActivity_finishChoice(JNIEnv *env, jclass type,
     jobjectArray paths)
 {
     int count = paths ? (*env)->GetArrayLength(env, paths) : 0;
     char **list = SDL_calloc(count + 1, sizeof(*list));
     int i;
 
-    /* The system can restart the program while the user chooses. Then nobody waits for the answer. */
+    (void)type;
+    /* The system can restart the process while the user picks files. */
     if (!list || !finish) {
         SDL_free(list);
         return;
     }
     for (i = 0; i < count; i++) {
         jstring path = (*env)->GetObjectArrayElement(env, paths, i);
-        const char *text = (*env)->GetStringUTFChars(env, path, NULL);
+        const char *text = path ? (*env)->GetStringUTFChars(env, path, NULL) : NULL;
 
         list[i] = SDL_strdup(text ? text : "");
         if (text)
             (*env)->ReleaseStringUTFChars(env, path, text);
-        (*env)->DeleteLocalRef(env, path);
+        if (path)
+            (*env)->DeleteLocalRef(env, path);
     }
     finish(NULL, paths ? (const char *const *)list : NULL, -1);
     for (i = 0; i < count; i++)

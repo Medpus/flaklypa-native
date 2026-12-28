@@ -14,7 +14,7 @@
 
 #ifdef SDL_PLATFORM_ANDROID
 
-/* The archive reads from the document of the stream, which must stay open for as long. */
+/* The archive reads from the document file descriptor, which must stay open while the archive is open. */
 static int packed_Open(struct archive *archive, const char *path, SDL_IOStream **document)
 {
     Sint64 file;
@@ -34,6 +34,7 @@ static int packed_Open(struct archive *archive, const char *path, SDL_IOStream *
 
 static int packed_Open(struct archive *archive, const char *path, SDL_IOStream **document)
 {
+    (void)document;
     archive_read_support_format_zip_seekable(archive);
     archive_read_support_format_7zip(archive);
     archive_read_support_format_rar(archive);

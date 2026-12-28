@@ -1,4 +1,4 @@
-# The licenses that Portable.cmake puts next to the program follow the app as assets.
+# Copy the third-party licenses that Portable.cmake ships next to desktop builds into Android APK assets.
 if(ANDROID_ASSETS_DIR)
     foreach(license
             ${CMAKE_SOURCE_DIR}/docs/third-party.md=third-party.md
