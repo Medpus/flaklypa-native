@@ -3,7 +3,13 @@
 #include "platform/audio.h"
 #include "platform/keys.h"
 #include "platform/text.h"
+#ifdef FLAKLYPA_TOUCH
+#include "platform/touch.h"
+#endif
 #include "platform/windows.h"
+#ifdef SDL_PLATFORM_ANDROID
+#include "platform/android.h"
+#endif
 
 #define PICTURE_WIDTH 800
 #define PICTURE_HEIGHT 600
@@ -13,6 +19,16 @@
 #define MAX_MESSAGES 256
 #define TITLE_SIZE 256
 #define MESSAGE_SIZE 4096
+
+#ifdef SDL_PLATFORM_ANDROID
+#define WINDOW_FLAGS SDL_WINDOW_FULLSCREEN
+#define EDGE_GUARD_DP 12.0f
+
+/* InputType: multiline text without suggestions so every character arrives immediately and ENTER works as a key. */
+#define KEYBOARD_TYPE (0x1 | 0x20000 | 0x80000 | 0x90)
+#else
+#define WINDOW_FLAGS SDL_WINDOW_RESIZABLE
+#endif
 
 extern const unsigned char ICON_png[];
 extern const unsigned int ICON_pngSize;
@@ -34,14 +50,23 @@ static int isShown;
 static int isActive;
 static int cursorCount;
 
+#ifdef FLAKLYPA_TOUCH
+static float pointerX = PICTURE_WIDTH / 2.0f;
+static float pointerY = PICTURE_HEIGHT / 2.0f;
+#endif
+
 int WINDOW_Open(void)
 {
     if (window)
         return 1;
+#ifdef SDL_PLATFORM_ANDROID
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+#endif
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO))
         return 0;
     if (!SDL_CreateWindowAndRenderer("", PICTURE_WIDTH, PICTURE_HEIGHT,
-            SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer))
+            SDL_WINDOW_HIDDEN | WINDOW_FLAGS | SDL_WINDOW_HIGH_PIXEL_DENSITY, &window, &renderer))
         return 0;
     SDL_SetRenderVSync(renderer, 1);
     icon = SDL_LoadPNG_IO(SDL_IOFromConstMem(ICON_png, ICON_pngSize), true);
@@ -89,23 +114,115 @@ void WINDOW_ToggleFullscreen(void)
     SDL_SetWindowFullscreen(window, !WINDOW_IsFullscreen());
 }
 
+static int window_CreatePicture(void)
+{
+    SDL_DestroyTexture(picture);
+    picture =
+        SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, pictureWidth, pictureHeight);
+    return picture != NULL;
+}
+
 int WINDOW_SetPictureSize(int width, int height)
 {
     if (picture && width == pictureWidth && height == pictureHeight)
         return 1;
-    SDL_DestroyTexture(picture);
     pictureWidth = width;
     pictureHeight = height;
-    picture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGB565, SDL_TEXTUREACCESS_STREAMING, width, height);
+#ifndef FLAKLYPA_TOUCH
     SDL_SetRenderLogicalPresentation(renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    return picture != NULL;
+#endif
+    return window_CreatePicture();
 }
+
+#ifdef FLAKLYPA_TOUCH
+
+static float window_GetScale(void)
+{
+    float scale = SDL_GetWindowDisplayScale(window);
+
+    return scale > 0.0f ? scale : 1.0f;
+}
+
+static void window_GetSafeArea(float width, float height, SDL_FRect *safe)
+{
+    int left = 0;
+    int top = 0;
+    int right = 0;
+    int bottom = 0;
+    int keyboard = 0;
+#ifdef SDL_PLATFORM_ANDROID
+    int guard = (int)SDL_roundf(EDGE_GUARD_DP * window_GetScale());
+
+    ANDROID_GetSafeInsets(&left, &top, &right, &bottom);
+    left = SDL_max(left, guard);
+    right = SDL_max(right, guard);
+    keyboard = ANDROID_GetKeyboardHeight();
+#endif
+    if (left + right > (int)(width / 2)) {
+        left = 0;
+        right = 0;
+    }
+    if (top + bottom > (int)(height / 2)) {
+        top = 0;
+        bottom = 0;
+    }
+    safe->x = (float)left;
+    safe->y = (float)top;
+    safe->w = width - left - right;
+    safe->h = (float)SDL_max((int)height - top - SDL_max(bottom, keyboard), (int)(height / 4));
+}
+
+/* Keeps the picture clear of display cutouts and shrinks/shifts it above the on-screen keyboard. */
+static void window_GetPictureRect(SDL_FRect *rect)
+{
+    int width, height;
+    int left = 0;
+    int top = 0;
+    int right = 0;
+    int bottom = 0;
+    int keyboard = 0;
+    float availWidth, availHeight, scale;
+
+    SDL_GetRenderOutputSize(renderer, &width, &height);
+#ifdef SDL_PLATFORM_ANDROID
+    ANDROID_GetSafeInsets(&left, &top, &right, &bottom);
+    keyboard = ANDROID_GetKeyboardHeight();
+#endif
+    availWidth = (float)SDL_max(width - left - right, width / 2);
+    availHeight = (float)SDL_max(height - top - SDL_max(bottom, keyboard), height / 4);
+    scale = SDL_min(availWidth / pictureWidth, availHeight / pictureHeight);
+    rect->w = pictureWidth * scale;
+    rect->h = pictureHeight * scale;
+    rect->x = SDL_clamp((width - rect->w) / 2, (float)left, width - right - rect->w);
+    rect->y = top + (availHeight - rect->h) / 2;
+}
+
+static void window_DrawPicture(void)
+{
+    SDL_FRect rect, safe;
+    int width, height;
+
+    window_GetPictureRect(&rect);
+    SDL_RenderTexture(renderer, picture, NULL, &rect);
+    SDL_GetRenderOutputSize(renderer, &width, &height);
+    window_GetSafeArea((float)width, (float)height, &safe);
+    TOUCH_Draw(renderer, (float)width, (float)height, &safe, window_GetScale());
+}
+
+#else
+
+static void window_DrawPicture(void)
+{
+    SDL_RenderTexture(renderer, picture, NULL, NULL);
+}
+
+#endif
 
 static void window_Draw(void)
 {
     SDL_SetRenderDrawColor(renderer, 0, 0, 0, SDL_ALPHA_OPAQUE);
     SDL_RenderClear(renderer);
-    SDL_RenderTexture(renderer, picture, NULL, NULL);
+    window_DrawPicture();
     SDL_RenderPresent(renderer);
 }
 
@@ -149,6 +266,10 @@ static void window_SetActive(int active)
     if (!isShown || active == isActive)
         return;
     isActive = active;
+#ifdef FLAKLYPA_TOUCH
+    if (!active)
+        TOUCH_ReleaseAll();
+#endif
     AUDIO_Pause(!active);
     window_Post(WM_ACTIVATE, active, 0);
 }
@@ -161,6 +282,44 @@ void WINDOW_Activate(void)
     windowProc(NULL, WM_ACTIVATE, WA_ACTIVE, 0);
 }
 
+static void window_PostKey(int code)
+{
+    window_Post(WM_KEYDOWN, code, 0);
+    if (code == VK_BACK || code == VK_TAB || code == VK_RETURN || code == VK_ESCAPE)
+        window_Post(WM_CHAR, code, 0);
+}
+
+#ifdef FLAKLYPA_TOUCH
+
+void WINDOW_PressKey(int code, int isPressed)
+{
+    if (isPressed)
+        window_PostKey(code);
+    else
+        window_Post(WM_KEYUP, code, 0);
+}
+
+void WINDOW_ShowKeyboard(int shown)
+{
+#ifdef SDL_PLATFORM_ANDROID
+    if (shown) {
+        SDL_PropertiesID properties = SDL_CreateProperties();
+
+        SDL_SetNumberProperty(properties, SDL_PROP_TEXTINPUT_ANDROID_INPUTTYPE_NUMBER, KEYBOARD_TYPE);
+        SDL_SetBooleanProperty(properties, SDL_PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false);
+        SDL_SetBooleanProperty(properties, SDL_PROP_TEXTINPUT_MULTILINE_BOOLEAN, true);
+        SDL_StartTextInputWithProperties(window, properties);
+        SDL_DestroyProperties(properties);
+    } else {
+        SDL_StopTextInput(window);
+    }
+#else
+    (void)shown;
+#endif
+}
+
+#endif
+
 static void window_PressKey(const SDL_KeyboardEvent *event)
 {
     int code = KEYS_GetCode(event->scancode, event->key, event->mod);
@@ -172,9 +331,7 @@ static void window_PressKey(const SDL_KeyboardEvent *event)
     }
     if (!code || event->mod & (SDL_KMOD_LALT | SDL_KMOD_GUI))
         return;
-    window_Post(WM_KEYDOWN, code, 0);
-    if (code == VK_BACK || code == VK_TAB || code == VK_RETURN || code == VK_ESCAPE)
-        window_Post(WM_CHAR, code, 0);
+    window_PostKey(code);
 }
 
 static void window_EnterText(const char *text)
@@ -192,8 +349,29 @@ static void window_MoveMouse(UINT message, float x, float y, SDL_MouseButtonFlag
     int column = SDL_clamp((int)x, 0, pictureWidth - 1);
     int row = SDL_clamp((int)y, 0, pictureHeight - 1);
 
+#ifdef FLAKLYPA_TOUCH
+    pointerX = (float)column;
+    pointerY = (float)row;
+#endif
     window_Post(message, buttons & SDL_BUTTON_LMASK ? MK_LBUTTON : 0, MAKELONG(column, row));
 }
+
+#ifdef FLAKLYPA_TOUCH
+
+void WINDOW_PressPointer(int button, int isPressed)
+{
+    if (button == SDL_BUTTON_RIGHT) {
+        if (isPressed)
+            window_MoveMouse(WM_RBUTTONDOWN, pointerX, pointerY, 0);
+        return;
+    }
+    if (!isPressed)
+        window_MoveMouse(WM_LBUTTONUP, pointerX, pointerY, 0);
+    else
+        window_MoveMouse(WM_LBUTTONDOWN, pointerX, pointerY, SDL_BUTTON_LMASK);
+}
+
+#endif
 
 static void window_PressButton(const SDL_MouseButtonEvent *event)
 {
@@ -205,9 +383,124 @@ static void window_PressButton(const SDL_MouseButtonEvent *event)
         window_MoveMouse(isDouble ? WM_RBUTTONDBLCLK : WM_RBUTTONDOWN, event->x, event->y, 0);
 }
 
+#ifdef FLAKLYPA_TOUCH
+
+static void window_ScaleToPicture(float *x, float *y)
+{
+    SDL_FRect rect;
+
+    window_GetPictureRect(&rect);
+    *x = (*x - rect.x) * pictureWidth / rect.w;
+    *y = (*y - rect.y) * pictureHeight / rect.h;
+}
+
+static void window_HandleFinger(const SDL_TouchFingerEvent *finger)
+{
+    SDL_FRect safe;
+    int width, height;
+    float x, y;
+    TouchAction action;
+
+    SDL_GetRenderOutputSize(renderer, &width, &height);
+    window_GetSafeArea((float)width, (float)height, &safe);
+    action = TOUCH_HandleFinger(finger, (float)width, (float)height, &safe, window_GetScale(), &x, &y);
+    window_ScaleToPicture(&x, &y);
+    switch (action) {
+    case TOUCH_PRESS:
+    case TOUCH_DOUBLE_PRESS:
+        /* The pointer has not hovered over the target before the finger lands. */
+        window_MoveMouse(WM_MOUSEMOVE, x, y, 0);
+        window_MoveMouse(action == TOUCH_PRESS ? WM_LBUTTONDOWN : WM_LBUTTONDBLCLK, x, y, SDL_BUTTON_LMASK);
+        break;
+    case TOUCH_RIGHT_PRESS:
+        window_MoveMouse(WM_MOUSEMOVE, x, y, 0);
+        window_MoveMouse(WM_RBUTTONDOWN, x, y, 0);
+        break;
+    case TOUCH_MOVE:
+        window_MoveMouse(WM_MOUSEMOVE, x, y, SDL_BUTTON_LMASK);
+        break;
+    case TOUCH_RELEASE:
+        window_MoveMouse(WM_LBUTTONUP, x, y, 0);
+        break;
+    default:
+        break;
+    }
+}
+
+/* Pause the game while the player repositions touch buttons. */
+static void window_FollowTouch(void)
+{
+    static int wasMoving;
+
+    if (TOUCH_IsMoving() == wasMoving)
+        return;
+    wasMoving = !wasMoving;
+    if (wasMoving) {
+        window_SetActive(0);
+        window_Draw();
+    } else if (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) {
+        window_SetActive(1);
+    }
+}
+
+static int window_HandleMoving(const SDL_Event *event)
+{
+    switch (event->type) {
+    case SDL_EVENT_KEY_DOWN:
+        if (event->key.key == SDLK_ESCAPE || event->key.key == SDLK_AC_BACK)
+            TOUCH_StopMoving();
+        return 1;
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+        return 1;
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+        TOUCH_StopMoving();
+        return 0;
+    default:
+        return 0;
+    }
+}
+
+static int window_HandleTouchEvent(SDL_Event *event)
+{
+    if (TOUCH_IsMoving() && window_HandleMoving(event))
+        return 1;
+    switch (event->type) {
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_CANCELED:
+        window_HandleFinger(&event->tfinger);
+        return 1;
+    case SDL_EVENT_RENDER_DEVICE_RESET:
+        TOUCH_ResetTextures();
+        window_CreatePicture();
+        return 1;
+    case SDL_EVENT_MOUSE_MOTION:
+        SDL_ConvertEventToRenderCoordinates(renderer, event);
+        window_ScaleToPicture(&event->motion.x, &event->motion.y);
+        break;
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        SDL_ConvertEventToRenderCoordinates(renderer, event);
+        window_ScaleToPicture(&event->button.x, &event->button.y);
+        break;
+    }
+    return 0;
+}
+
+#endif
+
 static void window_HandleEvent(SDL_Event *event)
 {
+#ifdef FLAKLYPA_TOUCH
+    int isHandled = window_HandleTouchEvent(event);
+
+    window_FollowTouch();
+    if (isHandled)
+        return;
+#else
     SDL_ConvertEventToRenderCoordinates(renderer, event);
+#endif
     switch (event->type) {
     case SDL_EVENT_QUIT:
         window_Post(WM_CLOSE, 0, 0);
@@ -240,6 +533,7 @@ static void window_HandleEvent(SDL_Event *event)
     }
 }
 
+#ifndef SDL_PLATFORM_ANDROID
 /* The system asks for a new picture when the window has been covered or changes its size. */
 static bool SDLCALL window_WatchEvent(void *data, SDL_Event *event)
 {
@@ -247,6 +541,7 @@ static bool SDLCALL window_WatchEvent(void *data, SDL_Event *event)
         window_Draw();
     return true;
 }
+#endif
 
 static void window_ReadEvents(void)
 {
@@ -275,8 +570,16 @@ BOOL WaitMessage(void)
 {
     SDL_Event event;
 
-    while (!messageCount && !hasQuit && SDL_WaitEvent(&event))
+    while (!messageCount && !hasQuit && SDL_WaitEvent(&event)) {
         window_HandleEvent(&event);
+#ifdef FLAKLYPA_TOUCH
+        /* Keep redrawing the overlay while the game is paused for button repositioning. */
+        while (TOUCH_IsMoving() && SDL_PollEvent(&event))
+            window_HandleEvent(&event);
+        if (TOUCH_IsMoving())
+            window_Draw();
+#endif
+    }
     return TRUE;
 }
 
@@ -325,8 +628,13 @@ HWND CreateWindowEx(DWORD extendedStyle, LPCSTR className, LPCSTR title, DWORD s
     if (!WINDOW_Open())
         return NULL;
     SetWindowText(NULL, title);
+#ifdef SDL_PLATFORM_ANDROID
+    /* Touch events are handled directly, and text input is opened only when needed. */
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+#else
     SDL_AddEventWatch(window_WatchEvent, NULL);
     SDL_StartTextInput(window);
+#endif
     return (HWND)window;
 }
 

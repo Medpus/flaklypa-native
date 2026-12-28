@@ -11,6 +11,13 @@ SDL_Renderer *WINDOW_GetRenderer(void);
 void WINDOW_ToggleFullscreen(void);
 int WINDOW_IsFullscreen(void);
 
+#ifdef FLAKLYPA_TOUCH
+/* For screens without a physical keyboard or mouse. */
+void WINDOW_ShowKeyboard(int isShown);
+void WINDOW_PressKey(int code, int isPressed);
+void WINDOW_PressPointer(int button, int isPressed);
+#endif
+
 /* Tells the game that it is active, which starts its clock. */
 void WINDOW_Activate(void);
 

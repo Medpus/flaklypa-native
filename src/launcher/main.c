@@ -2,6 +2,9 @@
 #include <SDL3/SDL_main.h>
 
 #include "engine/game.h"
+#ifdef FLAKLYPA_TOUCH
+#include "engine/handler.h"
+#endif
 #include "launcher/gamefiles.h"
 #include "launcher/import.h"
 #include "launcher/instance.h"
@@ -9,7 +12,11 @@
 #include "launcher/replacement.h"
 #include "launcher/startscreen.h"
 #include "platform/files.h"
+#include "platform/host.h"
 #include "platform/registry.h"
+#ifdef FLAKLYPA_TOUCH
+#include "platform/touch.h"
+#endif
 #include "platform/window.h"
 #include "platform/windows.h"
 
@@ -19,6 +26,19 @@
 #define TEXT_SIZE 1024
 #define SW_SHOWNORMAL 1
 #define POLL_DELAY 50
+#define DIALOG_OBSERVER_PRIORITY 200
+
+#ifdef FLAKLYPA_TOUCH
+/* Observes modal dialog lifecycle without modifying dialog.c or msgdlg.c. */
+static int main_ObserveDialog(Event *event)
+{
+    if (event->type == EVENT_DIALOG_OPEN)
+        HOST_SetDialog(1);
+    else if (event->type == EVENT_DIALOG_CLOSE)
+        HOST_SetDialog(0);
+    return 0;
+}
+#endif
 
 typedef struct {
     const char *user;
@@ -196,6 +216,14 @@ static int main_Play(const Options *options, const char *user, const char *game,
         SDL_snprintf(text, sizeof(text), "Vinduet kunne ikke åpnes. (%s)", SDL_GetError());
         return main_Fail(text, 1);
     }
+#ifdef FLAKLYPA_TOUCH
+    {
+        char touchPath[PATH_SIZE];
+
+        SDL_snprintf(touchPath, sizeof(touchPath), "%s/touch.txt", user);
+        TOUCH_Open(touchPath);
+    }
+#endif
     ready = STARTSCREEN_Show(WINDOW_Get(), WINDOW_GetRenderer(), game, record, files, *options->scene != 0);
     if (ready < 0)
         return main_Fail("Kunne ikke vise startvinduet.", 1);
@@ -215,6 +243,9 @@ static int main_Play(const Options *options, const char *user, const char *game,
         return 1;
     FILES_SetDirectories(game, user);
     main_SetDefaults();
+#ifdef FLAKLYPA_TOUCH
+    HANDLER_Add(DIALOG_OBSERVER_PRIORITY, main_ObserveDialog);
+#endif
     return WinMain(NULL, NULL, (char *)options->scene, SW_SHOWNORMAL);
 }
 
@@ -244,6 +275,9 @@ int main(int argc, char *argv[])
     if (options.imports)
         return main_Import(&options, game, record);
     result = main_Play(&options, user, game, record, options.game ? NULL : &files);
+#ifdef FLAKLYPA_TOUCH
+    TOUCH_Close();
+#endif
     WINDOW_Close();
     SDL_Quit();
     return result;

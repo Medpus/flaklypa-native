@@ -1,5 +1,6 @@
 #include "launcher/disc.h"
 
+#include "launcher/picker.h"
 #include "platform/files.h"
 
 #define SECTOR_SIZE 2048
@@ -95,7 +96,7 @@ int DISC_IsInstallerLayout(const char *name, Uint64 size)
 /* A CUE file can point to an image with a different name. */
 static char *disc_ReadCue(const char *path, char text[SHEET_SIZE])
 {
-    SDL_IOStream *sheet = SDL_IOFromFile(path, "rb");
+    SDL_IOStream *sheet = PICKER_Open(path);
     char *name, *end;
 
     if (!sheet)
@@ -138,9 +139,9 @@ static SDL_IOStream *disc_OpenCompanion(const char *path, const char *extension,
         SDL_snprintf(directory, sizeof(directory), "%.*s", (int)(name - path), path);
     SDL_snprintf(fallback, sizeof(fallback), "%.*s%s", (int)SDL_strlen(name) - 4, name, extension);
     if (given && FILES_Find(directory, given, image, sizeof(image)))
-        stream = SDL_IOFromFile(image, "rb");
+        stream = PICKER_Open(image);
     if (!stream && FILES_Find(directory, fallback, image, sizeof(image)))
-        stream = SDL_IOFromFile(image, "rb");
+        stream = PICKER_Open(image);
     if (!stream)
         SDL_strlcpy(missing, given ? given : fallback, size);
     return stream;
@@ -154,7 +155,7 @@ static SDL_IOStream *disc_OpenImage(const char *path, char *missing, size_t size
         if (disc_HasExtension(path, sheets[i][0]))
             return disc_OpenCompanion(path, sheets[i][1], missing, size);
     }
-    return SDL_IOFromFile(path, "rb");
+    return PICKER_Open(path);
 }
 
 static size_t disc_Read(Disc *disc, uint32_t sector, Sint64 position, void *buffer, size_t size)

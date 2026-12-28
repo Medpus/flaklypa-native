@@ -1,6 +1,7 @@
 #include "launcher/sources.h"
 
 #include "launcher/packed.h"
+#include "launcher/picker.h"
 #include "platform/files.h"
 
 #define MAX_DEPTH 3
@@ -99,7 +100,7 @@ static SDL_IOStream *sources_OpenPath(const Source *source, const char *path)
 
     if (source->disc)
         return DISC_OpenFile(source->disc, path);
-    return FILES_Find(source->directory, path, real, sizeof(real)) ? SDL_IOFromFile(real, "rb") : NULL;
+    return FILES_Find(source->directory, path, real, sizeof(real)) ? PICKER_Open(real) : NULL;
 }
 
 /* The CDs and an installed game have the files in different directories. */

@@ -1,0 +1,143 @@
+import java.security.MessageDigest
+
+plugins {
+    id 'com.android.application'
+}
+
+def source = rootDir.parentFile
+
+// The version and the SDL release are set in the CMake files only.
+def numbers = (new File(source, 'CMakeLists.txt').text =~ /VERSION (\d+)\.(\d+)\.(\d+) LANGUAGES/)[0]
+def sdl = (new File(source, 'cmake/Libraries.cmake').text
+    =~ /URL (\S+\/(SDL3-[\d.]+)\.tar\.gz)\s+URL_HASH SHA256=(\w+)/)[0]
+def sdlDirectory = findProperty('sdlSourceDir') ? new File(findProperty('sdlSourceDir').toString())
+    : new File(rootDir, ".sdl/${sdl[2]}")
+
+// The app needs the Java part of SDL before CMake runs. Pass -PsdlSourceDir=... for offline builds.
+if (!sdlDirectory.exists()) {
+    def download = new File(rootDir, ".sdl/${sdl[2]}.tar.gz")
+
+    download.parentFile.mkdirs()
+    logger.lifecycle("Downloading ${sdl[1]}")
+    new URL(sdl[1]).withInputStream { input -> download.withOutputStream { it << input } }
+    if (MessageDigest.getInstance('SHA-256').digest(download.bytes).encodeHex().toString() != sdl[3]) {
+        download.delete()
+        throw new GradleException("${sdl[1]} does not have the expected contents.")
+    }
+    copy {
+        from tarTree(resources.gzip(download))
+        into "${sdlDirectory}.part"
+    }
+    if (!new File("${sdlDirectory}.part/${sdl[2]}").renameTo(sdlDirectory)) {
+        throw new GradleException("${sdlDirectory} could not be created.")
+    }
+    delete "${sdlDirectory}.part", download
+}
+
+// To publish the app, sign it with your own key: keystore.properties has storeFile, storePassword, keyAlias and
+// keyPassword. Without it the debug key of this machine is used.
+def keystore = new Properties()
+def keystoreFile = findProperty('keystoreProperties') ? new File(findProperty('keystoreProperties').toString())
+    : rootProject.file('keystore.properties')
+if (keystoreFile.exists()) {
+    keystoreFile.withInputStream { keystore.load(it) }
+}
+
+def generatedAssets = layout.buildDirectory.dir('generated/licenses').get().asFile
+def generatedRes = layout.buildDirectory.dir('generated/icon_res').get().asFile
+
+def copyAppIcon = tasks.register('copyAppIcon', Copy) {
+    from new File(source, 'assets/icon.png')
+    into new File(generatedRes, 'mipmap-xxxhdpi')
+}
+
+def cmakeArguments = [
+    "-DFETCHCONTENT_SOURCE_DIR_SDL3=${sdlDirectory}",
+    "-DANDROID_ASSETS_DIR=${generatedAssets}",
+    '-DANDROID_STL=c++_static',
+    '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
+]
+if (findProperty('depsDir')) {
+    def depsDir = new File(findProperty('depsDir').toString())
+    def findDep = { prefix ->
+        def match = depsDir.listFiles()?.find { it.isDirectory() && it.name.startsWith(prefix) }
+        if (!match) {
+            throw new GradleException("Could not find ${prefix}* in ${depsDir}")
+        }
+        return match
+    }
+    cmakeArguments += [
+        '-DFETCHCONTENT_FULLY_DISCONNECTED=ON',
+        "-DFETCHCONTENT_SOURCE_DIR_FREETYPE=${findDep('freetype-')}",
+        "-DFETCHCONTENT_SOURCE_DIR_ZLIB=${findDep('zlib-')}",
+        "-DFETCHCONTENT_SOURCE_DIR_XZ=${findDep('xz-')}",
+        "-DFETCHCONTENT_SOURCE_DIR_LIBARCHIVE=${findDep('libarchive-')}",
+    ]
+}
+
+android {
+    namespace = 'no.flaklypanative.flaklypa'
+    compileSdk = 35
+    if (findProperty('ndkVersion')) {
+        ndkVersion = findProperty('ndkVersion').toString()
+    }
+    defaultConfig {
+        applicationId = 'no.flaklypanative.flaklypa'
+        minSdk = 21
+        targetSdk = 35
+        versionCode = numbers[1].toInteger() * 10000 + numbers[2].toInteger() * 100 + numbers[3].toInteger()
+        versionName = "${numbers[1]}.${numbers[2]}.${numbers[3]}"
+        ndk {
+            // Choose others with -Pabis=arm64-v8a, for example. x86_64 is for the emulator and Chromebooks.
+            abiFilters(*(findProperty('abis') ?: 'arm64-v8a,armeabi-v7a,x86_64').split(','))
+        }
+        externalNativeBuild {
+            cmake {
+                arguments(*cmakeArguments)
+                targets 'flaklypa'
+            }
+        }
+    }
+    signingConfigs {
+        if (keystoreFile.exists()) {
+            release {
+                storeFile = new File(keystoreFile.parentFile, keystore['storeFile'])
+                storePassword = keystore['storePassword']
+                keyAlias = keystore['keyAlias']
+                keyPassword = keystore['keyPassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            signingConfig = keystoreFile.exists() ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+    externalNativeBuild {
+        cmake {
+            path = new File(source, 'CMakeLists.txt')
+            if (findProperty('cmakeVersion')) {
+                version = findProperty('cmakeVersion').toString()
+            }
+        }
+    }
+    sourceSets.main {
+        java.srcDir new File(sdlDirectory, 'android-project/app/src/main/java')
+        assets.srcDir generatedAssets
+        res.srcDir generatedRes
+    }
+    lint {
+        checkReleaseBuilds = false
+    }
+}
+
+// CMake puts the licenses among the assets, and copyAppIcon stages assets/icon.png before any resource tasks run.
+tasks.configureEach { task ->
+    def assetMatch = task.name =~ /^merge(\w+)Assets$/
+    if (assetMatch.matches()) {
+        task.dependsOn(tasks.matching { it.name == "externalNativeBuild${assetMatch.group(1)}" })
+    }
+    if (task.name =~ /^(?:generate|merge|map|package)\w*(?:Resources|SourceSetPaths)$/) {
+        task.dependsOn(copyAppIcon)
+    }
+}

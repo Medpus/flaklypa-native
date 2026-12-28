@@ -4,6 +4,7 @@
 #include "launcher/drives.h"
 #include "launcher/gamefiles.h"
 #include "launcher/import.h"
+#include "launcher/picker.h"
 
 #define TITLE "Flåklypa Grand Prix"
 #define MESSAGE_SIZE 5120
@@ -16,6 +17,17 @@
 #define FOOTER 253
 #define BUTTON_TOP 275
 #define BUTTON_HEIGHT 36
+
+#ifdef SDL_PLATFORM_ANDROID
+#define HAS_DRIVES 0
+#define DROP_HINT \
+    "«Velg filer» åpner RAR, ZIP, 7z og CD-filer. «Velg mappe» trenger en egen mappe, ikke selve Nedlastinger."
+#define NO_PICKER_HINT "Filvelgeren kunne ikke åpnes. Sjekk at appen Filer er slått på."
+#else
+#define HAS_DRIVES 1
+#define DROP_HINT "Dra inn mappa, arkivet eller CD-filene."
+#define NO_PICKER_HINT "Filvelgeren kunne ikke åpnes. Slipp filene eller mappene i vinduet i stedet."
+#endif
 
 typedef enum {
     PAGE_INSTALL,
@@ -335,25 +347,14 @@ static void startscreen_FollowImport(Screen *screen)
 
 static void startscreen_Act(Screen *screen, Action action)
 {
-    static const SDL_DialogFileFilter filters[] = {
-        {"CD-filer og arkiver", "iso;bin;cue;img;ccd;mdf;mds;nrg;zip;7z;rar"},
-        {"Alle filer", "*"},
-    };
-    const char *downloads = NULL;
-
-    if (action == ACTION_FILES || action == ACTION_DIRECTORY)
-        downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
-    if (downloads && !SDL_GetPathInfo(downloads, NULL))
-        downloads = NULL;
     switch (action) {
     case ACTION_FILES:
         screen->isChoosing = 1;
-        SDL_ShowOpenFileDialog(startscreen_FinishDialog, NULL, screen->window, filters, SDL_arraysize(filters),
-            downloads, true);
+        PICKER_ChooseFiles(screen->window, startscreen_FinishDialog);
         break;
     case ACTION_DIRECTORY:
         screen->isChoosing = 1;
-        SDL_ShowOpenFolderDialog(startscreen_FinishDialog, NULL, screen->window, downloads, true);
+        PICKER_ChooseDirectory(screen->window, startscreen_FinishDialog);
         break;
     case ACTION_DRIVES:
         startscreen_ReadDrives(screen);
@@ -431,7 +432,8 @@ static void startscreen_PlaceButtons(Screen *screen)
     } else {
         startscreen_AddButton(screen, ACTION_DIRECTORY, "Velg mappe…", 389, BUTTON_TOP, 131, BUTTON_HEIGHT);
         startscreen_AddButton(screen, ACTION_FILES, "Velg filer…", 260, BUTTON_TOP, 119, BUTTON_HEIGHT);
-        startscreen_AddButton(screen, ACTION_DRIVES, "Les fra CD", 140, BUTTON_TOP, 110, BUTTON_HEIGHT);
+        if (HAS_DRIVES)
+            startscreen_AddButton(screen, ACTION_DRIVES, "Les fra CD", 140, BUTTON_TOP, 110, BUTTON_HEIGHT);
     }
     if (screen->warning && screen->warning != screen->message && *screen->message)
         startscreen_AddButton(screen, ACTION_DETAILS, "Detaljer", 432, 190, 88, 32);
@@ -541,8 +543,14 @@ static void startscreen_DrawHelp(void)
     CANVAS_Write("Velg filer", MARGIN, 160, CANVAS_BOLD, 14, ink);
     CANVAS_WriteLines("Velg ISO, BIN/CUE, IMG/CCD, MDF/MDS eller NRG. ZIP, 7z og RAR kan åpnes direkte.", 146, 160,
         CANVAS_WIDTH - 146 - MARGIN, CANVAS_REGULAR, 14, muted);
-    CANVAS_Write("Les fra CD", MARGIN, 206, CANVAS_BOLD, 14, ink);
-    CANVAS_Write("Sett inn og les én plate om gangen.", 146, 206, CANVAS_REGULAR, 14, muted);
+    if (HAS_DRIVES) {
+        CANVAS_Write("Les fra CD", MARGIN, 206, CANVAS_BOLD, 14, ink);
+        CANVAS_Write("Sett inn og les én plate om gangen.", 146, 206, CANVAS_REGULAR, 14, muted);
+    } else {
+        CANVAS_Write("Android", MARGIN, 206, CANVAS_BOLD, 14, ink);
+        CANVAS_WriteLines("Kopier spillfilene til telefonen eller nettbrettet først, for eksempel med USB-kabel.", 146,
+            206, CANVAS_WIDTH - 146 - MARGIN, CANVAS_REGULAR, 14, muted);
+    }
 }
 
 static void startscreen_DrawProgress(const Screen *screen)
@@ -562,7 +570,7 @@ static void startscreen_DrawProgress(const Screen *screen)
 static void startscreen_DrawStatus(const Screen *screen)
 {
     const char *title = "Legg til spillfilene";
-    const char *hint = "Dra inn mappa, arkivet eller CD-filene.";
+    const char *hint = DROP_HINT;
     Action action = screen->hovered ? screen->hovered : screen->focused;
 
     if (screen->page == PAGE_READY) {
@@ -693,6 +701,7 @@ static void startscreen_PressKey(Screen *screen, const SDL_KeyboardEvent *event)
         startscreen_Act(screen, screen->focused);
         break;
     case SDLK_ESCAPE:
+    case SDLK_AC_BACK:
         startscreen_Act(screen,
             screen->showsHelp                                                  ? ACTION_BACK
                 : screen->import                                               ? ACTION_CANCEL
@@ -709,8 +718,7 @@ static void startscreen_HandleEvent(Screen *screen, const SDL_Event *event)
 
         screen->isChoosing = 0;
         if (!event->user.code)
-            startscreen_Complain(screen,
-                "Filvelgeren kunne ikke åpnes. Slipp filene eller mappene i vinduet i stedet.");
+            startscreen_Complain(screen, NO_PICKER_HINT);
         startscreen_UseSelection(screen, selection);
         SDL_free(selection);
         return;
@@ -746,6 +754,8 @@ static void startscreen_HandleEvent(Screen *screen, const SDL_Event *event)
             break;
         if (!screen->isChoosing && screen->pressed == startscreen_FindButton(screen, event->button.x, event->button.y))
             startscreen_Act(screen, screen->pressed);
+        if (event->button.which == SDL_TOUCH_MOUSEID)
+            screen->hovered = ACTION_NONE;
         screen->pressed = ACTION_NONE;
         break;
     case SDL_EVENT_KEY_DOWN:

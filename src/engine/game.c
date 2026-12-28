@@ -29,6 +29,7 @@
 #include "gui/label.h"
 #include "gui/subtitle.h"
 #include "menus/tournament.h"
+#include "platform/host.h"
 #include "racing/race.h"
 
 #define VERSION "1.03"
@@ -176,6 +177,7 @@ void GAME_StartScene(char *name, intptr_t data)
             GAME_ShowLoading();
         GAME_EndScene();
         currentScene = scene;
+        HOST_SetScene(currentScene->name);
         game_LoadPackage(name);
         SCENE_Begin(currentScene);
         MOUSE_SetAutoHide(currentScene->flags & SCENE_HIDES_CURSOR);
@@ -189,6 +191,7 @@ void GAME_StartScene(char *name, intptr_t data)
 void GAME_EndScene(void)
 {
     if (currentScene) {
+        HOST_SetScene(NULL);
         EVENT_EndScene();
         SCENE_End();
         currentScene = NULL;
