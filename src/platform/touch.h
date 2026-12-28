@@ -41,6 +41,10 @@ TouchAction TOUCH_HandleFinger(const SDL_TouchFingerEvent *finger, float width, 
 void TOUCH_ReleaseAll(void);
 int TOUCH_IsKeyDown(int key);
 
+/* How much of each side of safeArea the picture must leave to the buttons. The margins stay the same while a dialog is
+   open, so the picture does not move. */
+void TOUCH_GetMargins(const SDL_FRect *safeArea, float scale, float *left, float *right);
+
 /* Draws the buttons in the pixels of the window, keeping them inside safeArea. */
 void TOUCH_Draw(SDL_Renderer *renderer, float width, float height, const SDL_FRect *safeArea, float scale);
 

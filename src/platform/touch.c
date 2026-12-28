@@ -13,16 +13,10 @@
 #define FILE_SIZE (16 * 1024)
 #define MAX_KEYS 11
 
-/* Target physical button sizes in Android dp (160 dp = 1 inch), clamped to safe area height. */
+/* Physical button sizes in Android dp (160 dp = 1 inch). They only shrink when a side is too tall for the safe area. */
 #define BIG_DP 58.0f
 #define SMALL_DP 46.0f
 #define GAP_DP 10.0f
-#define BIG_MIN_RATIO 0.135f
-#define BIG_MAX_RATIO 0.18f
-#define SMALL_MIN_RATIO 0.10f
-#define SMALL_MAX_RATIO 0.21f
-#define GAP_MIN_RATIO 0.015f
-#define GAP_MAX_RATIO 0.035f
 #define SMALL_TOP_RATIO 0.18f
 
 #define CIRCLE_POINTS 48
@@ -50,7 +44,7 @@ typedef enum {
 } Symbol;
 
 /* Positive column counts from the left edge, negative from the right. Row counts from the bottom for large buttons
-   and from the top of the side column for small buttons. */
+   and from the top of the side column for small buttons. The picture makes room for every column, so keep them few. */
 typedef struct {
     int key;
     Symbol symbol;
@@ -62,7 +56,6 @@ typedef struct {
 
 typedef struct {
     const char *name;
-    int startsHidden;
     int needsKeyboard;
     Key keys[MAX_KEYS];
 } Layout;
@@ -72,6 +65,16 @@ typedef struct {
     const char *scene;
     const char *layout;
 } Share;
+
+/* Button sizes in pixels, and how many rows and columns each side has. Index 0 is the left side. */
+typedef struct {
+    float big;
+    float small;
+    float gap;
+    int bigRows[2];
+    int bigColumns[2];
+    int smallRows[2];
+} Grid;
 
 typedef struct {
     SDL_Texture *texture;
@@ -113,35 +116,35 @@ static const Key commonKeys[] = {
 
 /* The first layout is the fallback for scenes not listed explicitly. */
 static const Layout layouts[] = {
-    {"menus", 0, 0, {SMALL(VK_F1, "HJELP", -1, 0)}},
+    {"menus", 0, {SMALL(VK_F1, "HJELP", -1, 0)}},
     /* Right-clicking anywhere in a room opens the navigation window. */
-    {"rooms", 0, 0,
+    {"rooms", 0,
         {SMALL(VK_SPACE, "HOPP", -1, 0), SMALL(KEY_RIGHT_CLICK, "NAVIGER", -1, 1), SMALL(VK_F1, "HJELP", -1, 2)}},
-    {"films", 0, 0, {SMALL(VK_SPACE, "HOPP", -1, 0)}},
+    {"films", 0, {SMALL(VK_SPACE, "HOPP", -1, 0)}},
     /* Standard keys for driver 1: arrows steer, CTRL does tricks, SHIFT honks. */
-    {"racing", 0, 0,
-        {ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, {VK_CONTROL, SYMBOL_TEXT, "TRIKS", -2, 1, 0},
-            {VK_SHIFT, SYMBOL_TEXT, "TUT", -2, 2, 0}, SMALL(VK_PRIOR, "INFO +", -1, 0),
+    {"racing", 0,
+        {ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, {VK_CONTROL, SYMBOL_TEXT, "TRIKS", -1, 3, 0},
+            {VK_SHIFT, SYMBOL_TEXT, "TUT", -1, 4, 0}, SMALL(VK_PRIOR, "INFO +", -1, 0),
             SMALL(VK_NEXT, "INFO -", -1, 1)}},
-    {"mountain", 0, 0, {ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, {VK_SPACE, SYMBOL_TEXT, "HOPP", -2, 1, 0}}},
-    {"wheelbarrow", 0, 0, {ARROW_LEFT, ARROW_RIGHT, {VK_UP, SYMBOL_UP, NULL, -1, 1, 0}}},
-    {"beemaze", 0, 0, {ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN}},
-    {"balloonhunt", 0, 0,
-        {ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, {'A', SYMBOL_TEXT, "FORT", -2, 2, 0},
-            {'Z', SYMBOL_TEXT, "SAKTE", -2, 1, 0}, {VK_PRIOR, SYMBOL_TEXT, "KART +", 1, 2, 0},
+    {"mountain", 0, {ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, {VK_SPACE, SYMBOL_TEXT, "HOPP", -1, 3, 0}}},
+    {"wheelbarrow", 0, {ARROW_LEFT, ARROW_RIGHT, {VK_UP, SYMBOL_UP, NULL, -1, 1, 0}}},
+    {"beemaze", 0, {ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN}},
+    {"balloonhunt", 0,
+        {ARROW_LEFT, ARROW_RIGHT, ARROW_UP, ARROW_DOWN, {'A', SYMBOL_TEXT, "FORT", -1, 4, 0},
+            {'Z', SYMBOL_TEXT, "SAKTE", -1, 3, 0}, {VK_PRIOR, SYMBOL_TEXT, "KART +", 1, 2, 0},
             {VK_NEXT, SYMBOL_TEXT, "KART -", 2, 2, 0}}},
     /* Single player shoots with SPACE; player 1 in multiplayer shoots with ENTER. */
-    {"bugzzz", 0, 0,
+    {"bugzzz", 0,
         {ARROW_LEFT, ARROW_RIGHT, {VK_SPACE, SYMBOL_TEXT, "SKYT", -1, 1, 0}, SMALL(VK_RETURN, "ENTER", -1, 0)}},
     /* Scenes where right-click targets a specific object use one-shot H.KLIKK mode. */
-    {"jigsaw", 1, 0, {ARROW_LEFT, ARROW_RIGHT, SMALL(KEY_RIGHT_MODE, "H.KLIKK", -1, 0)}},
-    {"pipeline", 0, 0, {SMALL(KEY_RIGHT_MODE, "H.KLIKK", -1, 0), SMALL(VK_F1, "HJELP", -1, 1)}},
+    {"jigsaw", 0, {ARROW_LEFT, ARROW_RIGHT, SMALL(KEY_RIGHT_MODE, "H.KLIKK", -1, 0)}},
+    {"pipeline", 0, {SMALL(KEY_RIGHT_MODE, "H.KLIKK", -1, 0), SMALL(VK_F1, "HJELP", -1, 1)}},
     /* Fence deletes a note on SHIFT + right-click. */
-    {"fence", 0, 0,
+    {"fence", 0,
         {SMALL(VK_SHIFT, "SHIFT", -1, 0), SMALL(KEY_RIGHT_MODE, "H.KLIKK", -1, 1), SMALL(VK_F1, "HJELP", -1, 2)}},
-    {"activity", 0, 0,
+    {"activity", 0,
         {SMALL(VK_DELETE, "SLETT", -1, 0), SMALL(KEY_RIGHT_MODE, "H.KLIKK", -1, 1), SMALL(VK_F1, "HJELP", -1, 2)}},
-    {"textinvader", 0, 1, {SMALL(KEY_KEYBOARD, "ABC", -1, 0)}},
+    {"textinvader", 1, {SMALL(KEY_KEYBOARD, "ABC", -1, 0)}},
 };
 
 static const Share shares[] = {{"yard", "rooms"}, {"desk", "rooms"}, {"house", "rooms"}, {"pee", "rooms"},
@@ -165,6 +168,8 @@ static FT_Face ftFace;
 
 /* Non-negative while a scene is active */
 static int layout = -1;
+/* The last active layout, so the picture keeps its place between scenes */
+static int lastLayout = -1;
 static Button buttons[MAX_BUTTONS];
 static Label hint;
 static int buttonCount;
@@ -265,7 +270,7 @@ void TOUCH_Open(const char *path)
 
     SDL_strlcpy(filePath, path, sizeof(filePath));
     for (i = 0; i < LAYOUTS; i++) {
-        isHidden[i] = layouts[i].startsHidden;
+        isHidden[i] = 0;
         touch_ResetPlaces(i);
     }
     text = SDL_LoadFile(path, NULL);
@@ -324,6 +329,8 @@ void TOUCH_SetScene(const char *name)
     }
     if (name && layout < 0)
         layout = 0;
+    if (layout >= 0)
+        lastLayout = layout;
     dialogCount = 0;
     isTextDialog = 0;
     isMoving = 0;
@@ -386,14 +393,67 @@ void TOUCH_ResetTextures(void)
     touch_ClearLabel(&hint);
 }
 
-static void touch_ComputeSizes(const SDL_FRect *safeArea, float scale, float *bigSize, float *smallSize, float *gap)
+static float touch_GetSideHeight(const Grid *grid, int side)
 {
-    float h = safeArea->h;
-    float dp = scale > 0.0f ? scale : 1.0f;
+    return grid->bigRows[side] * (grid->big + grid->gap) + grid->smallRows[side] * (grid->small + grid->gap)
+        + grid->gap;
+}
 
-    *bigSize = SDL_clamp(BIG_DP * dp, h * BIG_MIN_RATIO, h * BIG_MAX_RATIO);
-    *smallSize = SDL_clamp(SMALL_DP * dp, h * SMALL_MIN_RATIO, h * SMALL_MAX_RATIO);
-    *gap = SDL_clamp(GAP_DP * dp, h * GAP_MIN_RATIO, h * GAP_MAX_RATIO);
+static void touch_ComputeGrid(int index, const SDL_FRect *safeArea, float scale, Grid *grid)
+{
+    float height, shrink;
+    int i;
+
+    SDL_zerop(grid);
+    grid->big = BIG_DP * scale;
+    grid->small = SMALL_DP * scale;
+    grid->gap = GAP_DP * scale;
+    for (i = 0; i < ALL_KEYS; i++) {
+        const Key *key = touch_GetKey(index, i);
+        int side;
+
+        if (!key)
+            continue;
+        side = key->column < 0;
+        if (key->isSmall) {
+            grid->smallRows[side] = SDL_max(grid->smallRows[side], key->row + 1);
+        } else {
+            grid->bigRows[side] = SDL_max(grid->bigRows[side], key->row);
+            grid->bigColumns[side] = SDL_max(grid->bigColumns[side], SDL_abs(key->column));
+        }
+    }
+    height = SDL_max(touch_GetSideHeight(grid, 0), touch_GetSideHeight(grid, 1));
+    shrink = SDL_min(1.0f, safeArea->h / height);
+    grid->big *= shrink;
+    grid->small *= shrink;
+    grid->gap *= shrink;
+}
+
+void TOUCH_GetMargins(const SDL_FRect *safeArea, float scale, float *left, float *right)
+{
+    float margins[2] = {0, 0};
+    Grid grid;
+    int side;
+
+    *left = 0;
+    *right = 0;
+    if (lastLayout < 0 || (hasGamepad && !showsWithGamepad && !isMoving && !isTextDialog))
+        return;
+    touch_ComputeGrid(lastLayout, safeArea, scale, &grid);
+    for (side = 0; side < 2; side++) {
+        if (grid.smallRows[side])
+            margins[side] = grid.small + 2 * grid.gap;
+        if (grid.bigColumns[side])
+            margins[side] =
+                SDL_max(margins[side], grid.bigColumns[side] * (grid.big + grid.gap) + grid.gap);
+    }
+    /* Only VIS is left when the buttons are hidden. */
+    if (!hasGamepad && isHidden[lastLayout]) {
+        margins[0] = grid.small + 2 * grid.gap;
+        margins[1] = 0;
+    }
+    *left = margins[0];
+    *right = margins[1];
 }
 
 static Button *touch_AddButton(int key, Symbol symbol, const char *text, float x, float y, float radius)
@@ -425,22 +485,22 @@ static void touch_KeepInside(Button *button, const SDL_FRect *safeArea)
 static void touch_AddKey(const Key *key, Place *place, const char *text, float width, float height,
     const SDL_FRect *safeArea, float scale)
 {
-    float bigSize, smallSize, gap;
-    float size, step, x, y;
+    float size, step, top, x, y;
+    int side = key->column < 0;
+    Grid grid;
     Button *button;
 
-    touch_ComputeSizes(safeArea, scale, &bigSize, &smallSize, &gap);
-    size = key->isSmall ? smallSize : bigSize;
-    step = size + gap;
+    touch_ComputeGrid(layout, safeArea, scale, &grid);
+    size = key->isSmall ? grid.small : grid.big;
+    step = size + grid.gap;
+    x = grid.gap + size / 2 + (SDL_abs(key->column) - 1) * step;
+    x = side ? safeArea->x + safeArea->w - x : safeArea->x + x;
     if (key->isSmall) {
-        x = safeArea->x + gap + size / 2;
-        y = safeArea->y + safeArea->h * SMALL_TOP_RATIO + key->row * step + size / 2;
-        if (key->column < 0)
-            x = safeArea->x + safeArea->w - gap - size / 2;
+        /* Tall sides start higher, so the small buttons end above the large ones. */
+        top = SDL_min(safeArea->h * SMALL_TOP_RATIO, safeArea->h - touch_GetSideHeight(&grid, side) + grid.gap);
+        y = safeArea->y + top + key->row * step + size / 2;
     } else {
-        x = key->column > 0 ? safeArea->x + gap + (key->column - 0.5f) * size + (key->column - 1) * gap
-                            : safeArea->x + safeArea->w - gap + (key->column + 0.5f) * size + (key->column + 1) * gap;
-        y = safeArea->y + safeArea->h - gap - (key->row - 0.5f) * size - (key->row - 1) * gap;
+        y = safeArea->y + safeArea->h - grid.gap - size / 2 - (key->row - 1) * step;
     }
     if (place && place->isMoved) {
         x = place->x * width;
@@ -495,11 +555,12 @@ static void touch_PlaceButtons(float width, float height, const SDL_FRect *safeA
         return;
     /* First buttons are hit-tested first and drawn on top. */
     if (isMoving) {
-        float bigSize, smallSize, gap, radius, topY;
+        float radius, topY;
+        Grid grid;
 
-        touch_ComputeSizes(safeArea, scale, &bigSize, &smallSize, &gap);
-        radius = bigSize / 2;
-        topY = safeArea->y + gap + radius;
+        touch_ComputeGrid(layout, safeArea, scale, &grid);
+        radius = grid.big / 2;
+        topY = safeArea->y + grid.gap + radius;
         touch_AddButton(KEY_DONE, SYMBOL_TEXT, "FERDIG", safeArea->x + safeArea->w / 2 - 1.2f * radius, topY, radius);
         touch_AddButton(KEY_RESET, SYMBOL_TEXT, "NULLSTILL", safeArea->x + safeArea->w / 2 + 1.2f * radius, topY,
             radius);

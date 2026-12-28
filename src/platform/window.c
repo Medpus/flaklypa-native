@@ -214,7 +214,7 @@ static void window_GetSafeArea(float width, float height, SDL_FRect *safe)
     safe->h = (float)SDL_max((int)height - top - SDL_max(bottom, keyboard), (int)(height / 4));
 }
 
-/* Keeps the picture clear of display cutouts and shrinks/shifts it above the on-screen keyboard. */
+/* Keeps the picture clear of display cutouts and touch buttons, and shrinks/shifts it above the on-screen keyboard. */
 static void window_GetPictureRect(SDL_FRect *rect)
 {
     int width, height;
@@ -223,19 +223,24 @@ static void window_GetPictureRect(SDL_FRect *rect)
     int right = 0;
     int bottom = 0;
     int keyboard = 0;
-    float availWidth, availHeight, scale;
+    float availWidth, availHeight, scale, minX, maxX, leftMargin, rightMargin;
+    SDL_FRect safe;
 
     SDL_GetRenderOutputSize(renderer, &width, &height);
 #ifdef SDL_PLATFORM_ANDROID
     ANDROID_GetSafeInsets(&left, &top, &right, &bottom);
     keyboard = ANDROID_GetKeyboardHeight();
 #endif
-    availWidth = (float)SDL_max(width - left - right, width / 2);
+    window_GetSafeArea((float)width, (float)height, &safe);
+    TOUCH_GetMargins(&safe, window_GetScale(), &leftMargin, &rightMargin);
+    minX = SDL_max((float)left, safe.x + leftMargin);
+    maxX = SDL_min((float)(width - right), safe.x + safe.w - rightMargin);
+    availWidth = SDL_max(maxX - minX, width / 2.0f);
     availHeight = (float)SDL_max(height - top - SDL_max(bottom, keyboard), height / 4);
     scale = SDL_min(availWidth / pictureWidth, availHeight / pictureHeight);
     rect->w = pictureWidth * scale;
     rect->h = pictureHeight * scale;
-    rect->x = SDL_clamp((width - rect->w) / 2, (float)left, width - right - rect->w);
+    rect->x = SDL_clamp((width - rect->w) / 2, minX, SDL_max(minX, maxX - rect->w));
     rect->y = top + (availHeight - rect->h) / 2;
 }
 
