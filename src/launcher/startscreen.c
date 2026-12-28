@@ -529,8 +529,6 @@ static void startscreen_PlaceButtons(Screen *screen)
         if (screen->page == PAGE_READY) {
             startscreen_AddButton(screen, ACTION_MODE_FIXED, "Forbedret", CONTENT_LEFT, 144, 256, 104);
             startscreen_AddButton(screen, ACTION_MODE_ORIGINAL, "Original", CONTENT_LEFT + 272, 144, 256, 104);
-            if (!screen->notice && *screen->updateVersion)
-                startscreen_AddButton(screen, ACTION_UPDATE, "Last ned", 644, 442, 112, 36);
         } else if (screen->page == PAGE_FIXES) {
             int pages = startscreen_FixPageCount();
 
@@ -548,6 +546,8 @@ static void startscreen_PlaceButtons(Screen *screen)
             if (screen->warning && screen->warning != screen->message && *screen->message)
                 startscreen_AddButton(screen, ACTION_DETAILS, "Detaljer", 664, 362, 104, 38);
         }
+        if (screen->page != PAGE_CONTROLS && *screen->updateVersion)
+            startscreen_AddButton(screen, ACTION_UPDATE, "Last ned", 496, BUTTON_TOP, 120, BUTTON_HEIGHT);
         return;
     }
 
@@ -767,12 +767,6 @@ static void startscreen_DrawReadyPage(const Screen *screen)
     if (screen->notice) {
         CANVAS_Box(CONTENT_LEFT, 438, CONTENT_WIDTH, 44, 8, lightBlue);
         CANVAS_Write(screen->notice, CONTENT_LEFT + 14, 450, CANVAS_REGULAR, 14, darkBlue);
-    } else if (*screen->updateVersion) {
-        char updateText[64];
-
-        SDL_snprintf(updateText, sizeof(updateText), "Ny versjon %s er tilgjengelig.", screen->updateVersion);
-        CANVAS_Box(CONTENT_LEFT, 434, CONTENT_WIDTH, 52, 8, lightBlue);
-        CANVAS_Write(updateText, CONTENT_LEFT + 16, 450, CANVAS_BOLD, 14, darkBlue);
     }
 }
 
@@ -839,8 +833,16 @@ static void startscreen_DrawFooterHint(const Screen *screen)
     const char *hint = NULL;
     Action action = screen->hovered ? screen->hovered : screen->focused;
 
-    if (screen->page == PAGE_CONTROLS)
+    if (screen->page == PAGE_CONTROLS || screen->import)
         return;
+    if (*screen->updateVersion) {
+        char text[64];
+
+        SDL_snprintf(text, sizeof(text), "Ny versjon %s er tilgjengelig.", screen->updateVersion);
+        CANVAS_Write(text, CONTENT_LEFT, BUTTON_TOP + (BUTTON_HEIGHT - 14.0f * CANVAS_LINE_HEIGHT) / 2, CANVAS_BOLD, 14,
+            darkBlue);
+        return;
+    }
     if (action == ACTION_PLAY)
         hint = "Start spillet.";
     else if (action == ACTION_CHECK)
@@ -853,8 +855,6 @@ static void startscreen_DrawFooterHint(const Screen *screen)
         hint = "Les direkte fra CD-stasjonen.";
     else if (action == ACTION_HELP)
         hint = "Vis hjelp med spillfiler (F1).";
-    else if (action == ACTION_UPDATE)
-        hint = "Åpner siste utgivelse på GitHub.";
     if (hint)
         CANVAS_WriteLines(hint, CONTENT_LEFT, 548, 370, CANVAS_REGULAR, 13, muted);
 }
