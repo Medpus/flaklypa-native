@@ -2,8 +2,8 @@
 
 #include <SDL3/SDL.h>
 
-#define CANVAS_WIDTH 552
-#define CANVAS_HEIGHT 334
+#define CANVAS_WIDTH 800
+#define CANVAS_HEIGHT 600
 #define CANVAS_LINE_HEIGHT 1.4f
 
 typedef enum {

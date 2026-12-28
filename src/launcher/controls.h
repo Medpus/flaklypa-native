@@ -2,6 +2,24 @@
 
 #include <SDL3/SDL.h>
 
-/* Lets the player choose what the buttons of a gamepad do in the launcher. The canvas must be open.
-   Returns 0 if the user quits the window. */
-int CONTROLS_Show(SDL_Renderer *renderer);
+#define CONTROLS_MESSAGE_SIZE 160
+
+/* Embedded gamepad configuration panel drawn inside the 800x600 launcher content area. */
+typedef struct {
+    int tab;
+    int focusedRow;
+    int focusedColumn;
+    int pressedRow;
+    int pressedColumn;
+    int showsFocus;
+    int isWaiting;
+    char message[CONTROLS_MESSAGE_SIZE];
+} ControlsPanel;
+
+void CONTROLS_Init(ControlsPanel *panel);
+int CONTROLS_IsWaiting(const ControlsPanel *panel);
+void CONTROLS_Draw(const ControlsPanel *panel);
+/* Returns 1 if the event was handled by the panel. */
+int CONTROLS_HandleEvent(ControlsPanel *panel, SDL_Renderer *renderer, const SDL_Event *event);
+/* Formats a short summary of connected controllers, trimmed to maxWidth canvas units. */
+void CONTROLS_DescribeGamepads(char *text, size_t size, float maxWidth, float fontSize);

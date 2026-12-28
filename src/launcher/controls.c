@@ -3,26 +3,26 @@
 #include "launcher/canvas.h"
 #include "platform/gamepad.h"
 
-#define MARGIN 32
-#define INNER_WIDTH (CANVAS_WIDTH - 2 * MARGIN)
-#define FOOTER 253
-#define BUTTON_TOP 275
-#define BUTTON_HEIGHT 36
-#define TAB_TOP 74
-#define TAB_WIDTH 119
-#define TAB_HEIGHT 26
-#define TAB_GAP 4
-#define ROW_TOP 107
-#define ROW_HEIGHT 24
-#define CELL_LEFT 193
-#define CELL_WIDTH 107
-#define CELL_HEIGHT 21
-#define CELL_GAP 3
+#define CONTENT_LEFT 240
+#define CONTENT_WIDTH 528
+#define FOOTER 520
+#define BUTTON_TOP 540
+#define BUTTON_HEIGHT 40
+#define TAB_TOP 108
+#define TAB_WIDTH 126
+#define TAB_HEIGHT 34
+#define TAB_GAP 8
+#define ROW_TOP 162
+#define ROW_HEIGHT 46
+#define CELL_LEFT 408
+#define CELL_WIDTH 116
+#define CELL_HEIGHT 34
+#define CELL_GAP 6
 #define MAX_ROWS 6
-#define MESSAGE_SIZE 160
 
-/* The rows of the focus above and below the commands */
+/* Focus rows: TAB_ROW above the command rows, and tab->rowCount for the footer buttons. */
 #define TAB_ROW (-1)
+#define NOWHERE_ROW (-2)
 
 #define SOUTH SDL_GAMEPAD_BUTTON_SOUTH
 #define EAST SDL_GAMEPAD_BUTTON_EAST
@@ -47,23 +47,10 @@ typedef struct {
     Row rows[MAX_ROWS];
 } Tab;
 
-/* A place on the screen: a tab, a choice or a button below them */
 typedef struct {
     int row;
     int column;
 } Place;
-
-typedef struct {
-    SDL_Renderer *renderer;
-    int tab;
-    Place focused;
-    Place pressed;
-    int showsFocus;
-    int isWaiting;
-    int isDone;
-    int hasQuit;
-    char message[MESSAGE_SIZE];
-} Screen;
 
 static const Tab tabs[] = {
     {"Styring", "Gjelder mens du spiller.", 6,
@@ -88,7 +75,6 @@ static const SDL_Color white = {255, 255, 255, 255};
 static const SDL_Color ink = {23, 26, 29, 255};
 static const SDL_Color muted = {80, 88, 93, 255};
 static const SDL_Color divider = {223, 226, 230, 255};
-static const SDL_Color footer = {245, 246, 247, 255};
 static const SDL_Color border = {183, 189, 195, 255};
 static const SDL_Color blue = {36, 104, 200, 255};
 static const SDL_Color lightBlue = {229, 240, 255, 255};
@@ -177,76 +163,7 @@ static const char *controls_GetInputName(int input)
     }
 }
 
-static int controls_IsAt(Place place, int row, int column)
-{
-    return place.row == row && place.column == column;
-}
-
-static int controls_GetColumns(const Screen *screen, int row)
-{
-    if (row == TAB_ROW)
-        return (int)SDL_arraysize(tabs);
-    return row == tabs[screen->tab].rowCount ? 2 : GAMEPAD_SLOTS;
-}
-
-static SDL_FRect controls_GetRect(const Screen *screen, int row, int column)
-{
-    SDL_FRect rect;
-
-    if (row == TAB_ROW) {
-        rect.x = (float)(MARGIN + column * (TAB_WIDTH + TAB_GAP));
-        rect.y = TAB_TOP;
-        rect.w = TAB_WIDTH;
-        rect.h = TAB_HEIGHT;
-    } else if (row == tabs[screen->tab].rowCount) {
-        rect.x = column ? 389 : 240;
-        rect.y = BUTTON_TOP;
-        rect.w = column ? 131 : 139;
-        rect.h = BUTTON_HEIGHT;
-    } else {
-        rect.x = (float)(CELL_LEFT + column * (CELL_WIDTH + CELL_GAP));
-        rect.y = (float)(ROW_TOP + row * ROW_HEIGHT);
-        rect.w = CELL_WIDTH;
-        rect.h = CELL_HEIGHT;
-    }
-    return rect;
-}
-
-static const char *controls_GetText(const Screen *screen, int row, int column)
-{
-    if (row == TAB_ROW)
-        return tabs[column].name;
-    if (row == tabs[screen->tab].rowCount) {
-        if (screen->isWaiting)
-            return column ? "Avbryt" : "Fjern valget";
-        return column ? "Ferdig" : "Nullstill alle";
-    }
-    if (screen->isWaiting && controls_IsAt(screen->focused, row, column))
-        return "Trykk nå …";
-    return controls_GetInputName(GAMEPAD_GetInput(tabs[screen->tab].rows[row].command, column));
-}
-
-static void controls_DrawPlace(const Screen *screen, int row, int column)
-{
-    SDL_FRect r = controls_GetRect(screen, row, column);
-    const char *text = controls_GetText(screen, row, column);
-    int isFocused = screen->showsFocus && controls_IsAt(screen->focused, row, column);
-    int isFilled = row == TAB_ROW ? column == screen->tab : row == tabs[screen->tab].rowCount && column;
-    int isWaiting = screen->isWaiting && controls_IsAt(screen->focused, row, column);
-    CanvasFont font = isFilled ? CANVAS_BOLD : CANVAS_REGULAR;
-    float size = row >= 0 && row < tabs[screen->tab].rowCount ? 12 : 14;
-
-    if (isFocused) {
-        CANVAS_Box(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 7, blue);
-        CANVAS_Box(r.x - 0.5f, r.y - 0.5f, r.w + 1, r.h + 1, 6, white);
-    }
-    CANVAS_Box(r.x, r.y, r.w, r.h, 5, isFilled || isWaiting ? blue : border);
-    CANVAS_Box(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 4, isFilled ? blue : isWaiting ? lightBlue : white);
-    CANVAS_Write(text, r.x + (r.w - CANVAS_GetTextWidth(text, font, size)) / 2,
-        r.y + (r.h - size * CANVAS_LINE_HEIGHT) / 2, font, size, isFilled ? white : ink);
-}
-
-static void controls_DescribeGamepads(char *text, size_t size)
+void CONTROLS_DescribeGamepads(char *text, size_t size, float maxWidth, float fontSize)
 {
     int i;
     int count = 0;
@@ -263,8 +180,8 @@ static void controls_DescribeGamepads(char *text, size_t size)
             SDL_strlcpy(text, "Koblet til: ", size);
         SDL_strlcat(text, *name ? name : "Ukjent håndkontroll", size);
     }
-    /* Leaves out the end of long names, at a whole letter. */
-    while (CANVAS_GetTextWidth(text, CANVAS_REGULAR, 14) > INNER_WIDTH) {
+    /* Trim long controller names on a whole UTF-8 character boundary. */
+    while (CANVAS_GetTextWidth(text, CANVAS_REGULAR, fontSize) > maxWidth && *text) {
         size_t length = SDL_strlen(text) - 1;
 
         while (length && (text[length] & 0xc0) == 0x80)
@@ -273,36 +190,114 @@ static void controls_DescribeGamepads(char *text, size_t size)
     }
 }
 
-static void controls_Draw(const Screen *screen)
+void CONTROLS_Init(ControlsPanel *panel)
 {
-    const Tab *tab = &tabs[screen->tab];
+    SDL_zerop(panel);
+    panel->focusedRow = TAB_ROW;
+    panel->pressedRow = NOWHERE_ROW;
+}
+
+int CONTROLS_IsWaiting(const ControlsPanel *panel)
+{
+    return panel->isWaiting;
+}
+
+static int controls_GetColumns(const ControlsPanel *panel, int row)
+{
+    if (row == TAB_ROW)
+        return (int)SDL_arraysize(tabs);
+    if (row == tabs[panel->tab].rowCount)
+        return panel->isWaiting ? 2 : 1;
+    return GAMEPAD_SLOTS;
+}
+
+static SDL_FRect controls_GetRect(const ControlsPanel *panel, int row, int column)
+{
+    SDL_FRect rect;
+
+    if (row == TAB_ROW) {
+        rect.x = (float)(CONTENT_LEFT + column * (TAB_WIDTH + TAB_GAP));
+        rect.y = TAB_TOP;
+        rect.w = TAB_WIDTH;
+        rect.h = TAB_HEIGHT;
+    } else if (row == tabs[panel->tab].rowCount) {
+        rect.x = column ? 628.0f : 476.0f;
+        rect.y = BUTTON_TOP;
+        rect.w = 140.0f;
+        rect.h = BUTTON_HEIGHT;
+    } else {
+        rect.x = (float)(CELL_LEFT + column * (CELL_WIDTH + CELL_GAP));
+        rect.y = (float)(ROW_TOP + row * ROW_HEIGHT);
+        rect.w = CELL_WIDTH;
+        rect.h = CELL_HEIGHT;
+    }
+    return rect;
+}
+
+static const char *controls_GetText(const ControlsPanel *panel, int row, int column)
+{
+    if (row == TAB_ROW)
+        return tabs[column].name;
+    if (row == tabs[panel->tab].rowCount) {
+        if (panel->isWaiting)
+            return column ? "Avbryt" : "Fjern valget";
+        return "Nullstill alle";
+    }
+    if (panel->isWaiting && panel->focusedRow == row && panel->focusedColumn == column)
+        return "Trykk nå …";
+    return controls_GetInputName(GAMEPAD_GetInput(tabs[panel->tab].rows[row].command, column));
+}
+
+static void controls_DrawPlace(const ControlsPanel *panel, int row, int column)
+{
+    SDL_FRect r = controls_GetRect(panel, row, column);
+    const char *text = controls_GetText(panel, row, column);
+    int isFocused = panel->showsFocus && panel->focusedRow == row && panel->focusedColumn == column;
+    int isFilled =
+        row == TAB_ROW ? column == panel->tab : row == tabs[panel->tab].rowCount && panel->isWaiting && column == 1;
+    int isWaiting = panel->isWaiting && panel->focusedRow == row && panel->focusedColumn == column;
+    CanvasFont font = isFilled ? CANVAS_BOLD : CANVAS_REGULAR;
+    float size = row >= 0 && row < tabs[panel->tab].rowCount ? 13.0f : 14.0f;
+
+    if (isFocused) {
+        CANVAS_Box(r.x - 2, r.y - 2, r.w + 4, r.h + 4, 8, blue);
+        CANVAS_Box(r.x - 0.5f, r.y - 0.5f, r.w + 1, r.h + 1, 7, white);
+    }
+    CANVAS_Box(r.x, r.y, r.w, r.h, 6, isFilled || isWaiting ? blue : border);
+    CANVAS_Box(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 5, isFilled ? blue : isWaiting ? lightBlue : white);
+    CANVAS_Write(text, r.x + (r.w - CANVAS_GetTextWidth(text, font, size)) / 2,
+        r.y + (r.h - size * CANVAS_LINE_HEIGHT) / 2, font, size, isFilled ? white : ink);
+}
+
+void CONTROLS_Draw(const ControlsPanel *panel)
+{
+    const Tab *tab = &tabs[panel->tab];
     char text[512];
     int row, column;
 
-    if (!CANVAS_Begin(screen->renderer, white))
-        return;
-    CANVAS_Fill(-CANVAS_WIDTH, FOOTER, 3 * CANVAS_WIDTH, CANVAS_HEIGHT, footer);
-    CANVAS_Fill(-CANVAS_WIDTH, FOOTER, 3 * CANVAS_WIDTH, 1, divider);
-    CANVAS_Write("Håndkontroll", MARGIN, 14, CANVAS_BOLD, 20, ink);
-    controls_DescribeGamepads(text, sizeof(text));
-    CANVAS_Write(text, MARGIN, 44, CANVAS_REGULAR, 14, muted);
-    for (row = 0; row < tab->rowCount; row++)
-        CANVAS_Write(tab->rows[row].name, MARGIN, ROW_TOP + row * ROW_HEIGHT + 0.7f, CANVAS_REGULAR, 14, ink);
-    for (row = TAB_ROW; row <= tab->rowCount; row++) {
-        for (column = 0; column < controls_GetColumns(screen, row); column++)
-            controls_DrawPlace(screen, row, column);
+    CANVAS_Write("Håndkontroll", CONTENT_LEFT, 28, CANVAS_BOLD, 22, ink);
+    CONTROLS_DescribeGamepads(text, sizeof(text), CONTENT_WIDTH, 14);
+    CANVAS_Write(text, CONTENT_LEFT, 62, CANVAS_REGULAR, 14, muted);
+    CANVAS_Fill(CONTENT_LEFT, 94, CONTENT_WIDTH, 1, divider);
+    for (row = 0; row < tab->rowCount; row++) {
+        float y = ROW_TOP + row * ROW_HEIGHT + (CELL_HEIGHT - 14.0f * CANVAS_LINE_HEIGHT) / 2;
+
+        CANVAS_Write(tab->rows[row].name, CONTENT_LEFT, y, CANVAS_REGULAR, 14, ink);
     }
-    CANVAS_WriteLines(screen->isWaiting ? "Trykk på knappen du vil bruke."
-            : *screen->message          ? screen->message
-                                        : tab->hint,
-        MARGIN, 270, 198, CANVAS_REGULAR, 12, muted);
-    CANVAS_End(screen->renderer);
+    for (row = TAB_ROW; row <= tab->rowCount; row++) {
+        for (column = 0; column < controls_GetColumns(panel, row); column++)
+            controls_DrawPlace(panel, row, column);
+    }
+    CANVAS_WriteLines(panel->isWaiting ? "Trykk på knappen du vil bruke."
+            : *panel->message          ? panel->message
+                                       : tab->hint,
+        CONTENT_LEFT, 542, 224, CANVAS_REGULAR, 13, muted);
 }
 
-static void controls_Save(Screen *screen)
+static void controls_Save(ControlsPanel *panel)
 {
     if (!GAMEPAD_Save())
-        SDL_strlcpy(screen->message, "Valgene kunne ikke lagres.", sizeof(screen->message));
+        SDL_strlcpy(panel->message, "Valgene kunne ikke lagres.", sizeof(panel->message));
 }
 
 static const char *controls_GetName(GamepadCommand command)
@@ -318,133 +313,136 @@ static const char *controls_GetName(GamepadCommand command)
     return "Vis tastatur";
 }
 
-static void controls_Choose(Screen *screen, int input)
+static void controls_Choose(ControlsPanel *panel, int input)
 {
     GamepadCommand previous;
 
-    screen->isWaiting = 0;
-    screen->message[0] = '\0';
-    GAMEPAD_SetInput(tabs[screen->tab].rows[screen->focused.row].command, screen->focused.column, input, &previous);
+    panel->isWaiting = 0;
+    panel->message[0] = '\0';
+    GAMEPAD_SetInput(tabs[panel->tab].rows[panel->focusedRow].command, panel->focusedColumn, input, &previous);
     if (previous != GAMEPAD_COMMANDS)
-        SDL_snprintf(screen->message, sizeof(screen->message), "%s er flyttet fra «%s».", controls_GetInputName(input),
+        SDL_snprintf(panel->message, sizeof(panel->message), "%s er flyttet fra «%s».", controls_GetInputName(input),
             controls_GetName(previous));
-    controls_Save(screen);
+    controls_Save(panel);
 }
 
-static void controls_SetTab(Screen *screen, int tab)
+static void controls_SetTab(ControlsPanel *panel, int tab)
 {
-    screen->tab = (tab + (int)SDL_arraysize(tabs)) % (int)SDL_arraysize(tabs);
-    screen->focused.row = TAB_ROW;
-    screen->focused.column = screen->tab;
-    screen->message[0] = '\0';
+    panel->tab = (tab + (int)SDL_arraysize(tabs)) % (int)SDL_arraysize(tabs);
+    panel->focusedRow = TAB_ROW;
+    panel->focusedColumn = panel->tab;
+    panel->message[0] = '\0';
 }
 
-static void controls_Activate(Screen *screen, Place place)
+static void controls_Activate(ControlsPanel *panel, int row, int column)
 {
-    if (place.row == tabs[screen->tab].rowCount) {
-        if (screen->isWaiting) {
-            if (place.column)
-                screen->isWaiting = 0;
+    if (row == tabs[panel->tab].rowCount) {
+        if (panel->isWaiting) {
+            if (column)
+                panel->isWaiting = 0;
             else
-                controls_Choose(screen, GAMEPAD_NONE);
-        } else if (place.column) {
-            screen->isDone = 1;
+                controls_Choose(panel, GAMEPAD_NONE);
         } else {
             GAMEPAD_Reset();
-            SDL_strlcpy(screen->message, "Alle knappene er satt tilbake.", sizeof(screen->message));
-            controls_Save(screen);
+            SDL_strlcpy(panel->message, "Alle knappene er satt tilbake.", sizeof(panel->message));
+            controls_Save(panel);
         }
         return;
     }
-    if (screen->isWaiting) {
-        screen->isWaiting = 0;
+    if (panel->isWaiting) {
+        panel->isWaiting = 0;
         return;
     }
-    if (place.row == TAB_ROW) {
-        controls_SetTab(screen, place.column);
+    if (row == TAB_ROW) {
+        controls_SetTab(panel, column);
         return;
     }
-    screen->focused = place;
-    screen->isWaiting = 1;
+    panel->focusedRow = row;
+    panel->focusedColumn = column;
+    panel->isWaiting = 1;
 }
 
-static void controls_MoveFocus(Screen *screen, int x, int y)
+static void controls_MoveFocus(ControlsPanel *panel, int dx, int dy)
 {
-    int rows = tabs[screen->tab].rowCount + 2;
+    int rows = tabs[panel->tab].rowCount + 2;
     int columns;
 
-    if (!screen->showsFocus)
-        return;
-    if (x) {
-        columns = controls_GetColumns(screen, screen->focused.row);
-        screen->focused.column = (screen->focused.column + x + columns) % columns;
-        if (screen->focused.row == TAB_ROW)
-            controls_SetTab(screen, screen->focused.column);
+    if (!panel->showsFocus) {
+        panel->showsFocus = 1;
         return;
     }
-    screen->focused.row = (screen->focused.row + y - TAB_ROW + rows) % rows + TAB_ROW;
-    columns = controls_GetColumns(screen, screen->focused.row);
-    screen->focused.column =
-        screen->focused.row == TAB_ROW ? screen->tab : SDL_min(screen->focused.column, columns - 1);
+    if (dx) {
+        columns = controls_GetColumns(panel, panel->focusedRow);
+        panel->focusedColumn = (panel->focusedColumn + dx + columns) % columns;
+        if (panel->focusedRow == TAB_ROW)
+            controls_SetTab(panel, panel->focusedColumn);
+        return;
+    }
+    panel->focusedRow = (panel->focusedRow + dy - TAB_ROW + rows) % rows + TAB_ROW;
+    columns = controls_GetColumns(panel, panel->focusedRow);
+    panel->focusedColumn = panel->focusedRow == TAB_ROW ? panel->tab : SDL_min(panel->focusedColumn, columns - 1);
 }
 
-static void controls_PressKey(Screen *screen, SDL_Keycode key)
+static int controls_PressKey(ControlsPanel *panel, SDL_Keycode key)
 {
-    if (screen->isWaiting) {
+    if (panel->isWaiting) {
         if (key == SDLK_ESCAPE || key == SDLK_AC_BACK)
-            screen->isWaiting = 0;
+            panel->isWaiting = 0;
         else if (key == SDLK_DELETE || key == SDLK_BACKSPACE)
-            controls_Choose(screen, GAMEPAD_NONE);
-        return;
+            controls_Choose(panel, GAMEPAD_NONE);
+        return 1;
     }
     switch (key) {
     case SDLK_LEFT:
-        controls_MoveFocus(screen, -1, 0);
-        break;
+        controls_MoveFocus(panel, -1, 0);
+        return 1;
     case SDLK_RIGHT:
     case SDLK_TAB:
-        controls_MoveFocus(screen, 1, 0);
-        break;
+        controls_MoveFocus(panel, 1, 0);
+        return 1;
     case SDLK_UP:
-        controls_MoveFocus(screen, 0, -1);
-        break;
+        controls_MoveFocus(panel, 0, -1);
+        return 1;
     case SDLK_DOWN:
-        controls_MoveFocus(screen, 0, 1);
-        break;
+        controls_MoveFocus(panel, 0, 1);
+        return 1;
     case SDLK_PAGEUP:
-        controls_SetTab(screen, screen->tab - 1);
-        break;
+        controls_SetTab(panel, panel->tab - 1);
+        panel->showsFocus = 1;
+        return 1;
     case SDLK_PAGEDOWN:
-        controls_SetTab(screen, screen->tab + 1);
-        break;
+        controls_SetTab(panel, panel->tab + 1);
+        panel->showsFocus = 1;
+        return 1;
     case SDLK_RETURN:
     case SDLK_KP_ENTER:
     case SDLK_SPACE:
-        if (screen->showsFocus)
-            controls_Activate(screen, screen->focused);
-        break;
+        if (panel->showsFocus) {
+            controls_Activate(panel, panel->focusedRow, panel->focusedColumn);
+            return 1;
+        }
+        return 0;
     case SDLK_DELETE:
     case SDLK_BACKSPACE:
-        if (screen->showsFocus && screen->focused.row >= 0 && screen->focused.row < tabs[screen->tab].rowCount)
-            controls_Choose(screen, GAMEPAD_NONE);
-        break;
-    case SDLK_ESCAPE:
-    case SDLK_AC_BACK:
-        screen->isDone = 1;
-        break;
+        if (panel->showsFocus && panel->focusedRow >= 0 && panel->focusedRow < tabs[panel->tab].rowCount) {
+            controls_Choose(panel, GAMEPAD_NONE);
+            return 1;
+        }
+        return 0;
+    default:
+        return 0;
     }
-    screen->showsFocus = 1;
 }
 
-static Place controls_FindPlace(const Screen *screen, float x, float y)
+static Place controls_FindPlace(const ControlsPanel *panel, SDL_Renderer *renderer, float x, float y)
 {
-    static const Place nowhere = {TAB_ROW - 1, 0};
-    SDL_FPoint point = CANVAS_GetPosition(screen->renderer, x, y);
+    Place nowhere = {NOWHERE_ROW, 0};
+    SDL_FPoint point = CANVAS_GetPosition(renderer, x, y);
     Place place;
 
-    for (place.row = TAB_ROW; place.row <= tabs[screen->tab].rowCount; place.row++) {
-        for (place.column = 0; place.column < controls_GetColumns(screen, place.row); place.column++) {
-            SDL_FRect rect = controls_GetRect(screen, place.row, place.column);
+    for (place.row = TAB_ROW; place.row <= tabs[panel->tab].rowCount; place.row++) {
+        for (place.column = 0; place.column < controls_GetColumns(panel, place.row); place.column++) {
+            SDL_FRect rect = controls_GetRect(panel, place.row, place.column);
 
             if (SDL_PointInRectFloat(&point, &rect))
                 return place;
@@ -453,64 +451,50 @@ static Place controls_FindPlace(const Screen *screen, float x, float y)
     return nowhere;
 }
 
-static void controls_HandleEvent(Screen *screen, const SDL_Event *event)
+int CONTROLS_HandleEvent(ControlsPanel *panel, SDL_Renderer *renderer, const SDL_Event *event)
 {
     Place place;
     int input;
 
-    GAMEPAD_HandleEvent(event);
     switch (event->type) {
-    case SDL_EVENT_QUIT:
-        screen->hasQuit = 1;
-        break;
     case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
     case SDL_EVENT_GAMEPAD_AXIS_MOTION:
         input = GAMEPAD_GetPressed(event);
         if (input == GAMEPAD_NONE)
-            break;
-        if (screen->isWaiting)
-            controls_Choose(screen, input);
-        else
-            controls_PressKey(screen, GAMEPAD_GetMenuKey(input));
-        break;
+            return 0;
+        if (panel->isWaiting) {
+            controls_Choose(panel, input);
+            return 1;
+        }
+        return controls_PressKey(panel, GAMEPAD_GetMenuKey(input));
     case SDL_EVENT_KEY_DOWN:
-        if (!event->key.repeat)
-            controls_PressKey(screen, event->key.key);
-        break;
+        if (event->key.repeat)
+            return panel->isWaiting;
+        return controls_PressKey(panel, event->key.key);
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
-        if (event->button.button == SDL_BUTTON_LEFT)
-            screen->pressed = controls_FindPlace(screen, event->button.x, event->button.y);
-        break;
+        if (event->button.button != SDL_BUTTON_LEFT)
+            return 0;
+        place = controls_FindPlace(panel, renderer, event->button.x, event->button.y);
+        panel->pressedRow = place.row;
+        panel->pressedColumn = place.column;
+        return place.row != NOWHERE_ROW || panel->isWaiting;
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (event->button.button != SDL_BUTTON_LEFT)
-            break;
-        place = controls_FindPlace(screen, event->button.x, event->button.y);
-        if (place.row >= TAB_ROW && controls_IsAt(screen->pressed, place.row, place.column)) {
-            screen->showsFocus = 0;
-            controls_Activate(screen, place);
+            return 0;
+        place = controls_FindPlace(panel, renderer, event->button.x, event->button.y);
+        if (place.row != NOWHERE_ROW && place.row == panel->pressedRow && place.column == panel->pressedColumn) {
+            panel->showsFocus = 0;
+            controls_Activate(panel, place.row, place.column);
+            panel->pressedRow = NOWHERE_ROW;
+            return 1;
         }
-        screen->pressed.row = TAB_ROW - 1;
-        break;
+        panel->pressedRow = NOWHERE_ROW;
+        if (panel->isWaiting) {
+            panel->isWaiting = 0;
+            return 1;
+        }
+        return 0;
+    default:
+        return 0;
     }
-}
-
-int CONTROLS_Show(SDL_Renderer *renderer)
-{
-    Screen screen;
-    SDL_Event event;
-
-    SDL_zero(screen);
-    screen.renderer = renderer;
-    screen.showsFocus = 1;
-    screen.pressed.row = TAB_ROW - 1;
-    controls_SetTab(&screen, 0);
-    while (!screen.isDone && !screen.hasQuit) {
-        controls_Draw(&screen);
-        if (!SDL_WaitEvent(&event))
-            continue;
-        do
-            controls_HandleEvent(&screen, &event);
-        while (!screen.isDone && !screen.hasQuit && SDL_PollEvent(&event));
-    }
-    return !screen.hasQuit;
 }
