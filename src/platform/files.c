@@ -169,6 +169,8 @@ int FILES_SaveSettings(const char *path, const char *text)
 {
     char temporary[REAL_PATH_SIZE];
     SDL_PathInfo info;
+    SDL_IOStream *stream;
+    int written;
     size_t size = SDL_strlen(text);
     int length = SDL_snprintf(temporary, sizeof(temporary), "%s.tmp", path);
 
@@ -176,7 +178,11 @@ int FILES_SaveSettings(const char *path, const char *text)
         return 0;
     if (SDL_GetPathInfo(temporary, &info) && (info.type != SDL_PATHTYPE_FILE || !SDL_RemovePath(temporary)))
         return 0;
-    if (SDL_SaveFile(temporary, text, size) && SDL_GetPathInfo(temporary, &info) && info.size == size
+    stream = SDL_IOFromFile(temporary, "wb");
+    if (!stream)
+        return 0;
+    written = SDL_WriteIO(stream, text, size) == size;
+    if (SDL_CloseIO(stream) && written && SDL_GetPathInfo(temporary, &info) && info.size == size
         && SDL_RenamePath(temporary, path))
         return 1;
     SDL_RemovePath(temporary);
