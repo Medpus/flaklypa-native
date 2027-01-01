@@ -199,7 +199,7 @@ void CONTROLS_Init(ControlsPanel *panel)
 
 int CONTROLS_IsWaiting(const ControlsPanel *panel)
 {
-    return panel->isWaiting;
+    return panel->isWaiting || panel->confirmingReset;
 }
 
 static int controls_GetColumns(const ControlsPanel *panel, int row)
@@ -207,7 +207,7 @@ static int controls_GetColumns(const ControlsPanel *panel, int row)
     if (row == TAB_ROW)
         return (int)SDL_arraysize(tabs);
     if (row == tabs[panel->tab].rowCount)
-        return panel->isWaiting ? 2 : 1;
+        return CONTROLS_IsWaiting(panel) ? 2 : 1;
     return GAMEPAD_SLOTS;
 }
 
@@ -241,6 +241,8 @@ static const char *controls_GetText(const ControlsPanel *panel, int row, int col
     if (row == tabs[panel->tab].rowCount) {
         if (panel->isWaiting)
             return column ? "Avbryt" : "Fjern valget";
+        if (panel->confirmingReset)
+            return column ? "Nullstill" : "Avbryt";
         return "Nullstill alle";
     }
     if (panel->isWaiting && panel->focusedRow == row && panel->focusedColumn == column)
@@ -288,9 +290,10 @@ void CONTROLS_Draw(const ControlsPanel *panel)
         for (column = 0; column < controls_GetColumns(panel, row); column++)
             controls_DrawPlace(panel, row, column);
     }
-    CANVAS_WriteLines(panel->isWaiting ? "Trykk på knappen du vil bruke."
-            : *panel->message          ? panel->message
-                                       : tab->hint,
+    CANVAS_WriteLines(panel->confirmingReset ? "Nullstille knappene på alle faner?"
+            : panel->isWaiting               ? "Trykk på knappen du vil bruke."
+            : *panel->message                ? panel->message
+                                             : tab->hint,
         CONTENT_LEFT, 542, 224, CANVAS_REGULAR, 13, muted);
 }
 
@@ -336,6 +339,16 @@ static void controls_SetTab(ControlsPanel *panel, int tab)
 
 static void controls_Activate(ControlsPanel *panel, int row, int column)
 {
+    if (panel->confirmingReset) {
+        panel->confirmingReset = 0;
+        panel->focusedColumn = 0;
+        if (row == tabs[panel->tab].rowCount && column == 1) {
+            GAMEPAD_Reset();
+            SDL_strlcpy(panel->message, "Alle knappene er satt tilbake.", sizeof(panel->message));
+            controls_Save(panel);
+        }
+        return;
+    }
     if (row == tabs[panel->tab].rowCount) {
         if (panel->isWaiting) {
             if (column)
@@ -343,9 +356,10 @@ static void controls_Activate(ControlsPanel *panel, int row, int column)
             else
                 controls_Choose(panel, GAMEPAD_NONE);
         } else {
-            GAMEPAD_Reset();
-            SDL_strlcpy(panel->message, "Alle knappene er satt tilbake.", sizeof(panel->message));
-            controls_Save(panel);
+            panel->confirmingReset = 1;
+            panel->focusedRow = row;
+            panel->focusedColumn = 0;
+            panel->showsFocus = 1;
         }
         return;
     }
@@ -385,6 +399,15 @@ static void controls_MoveFocus(ControlsPanel *panel, int dx, int dy)
 
 static int controls_PressKey(ControlsPanel *panel, SDL_Keycode key)
 {
+    if (panel->confirmingReset) {
+        if (key == SDLK_ESCAPE || key == SDLK_AC_BACK)
+            controls_Activate(panel, panel->focusedRow, 0);
+        else if (key == SDLK_LEFT || key == SDLK_RIGHT || key == SDLK_TAB)
+            panel->focusedColumn = 1 - panel->focusedColumn;
+        else if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE)
+            controls_Activate(panel, panel->focusedRow, panel->focusedColumn);
+        return 1;
+    }
     if (panel->isWaiting) {
         if (key == SDLK_ESCAPE || key == SDLK_AC_BACK)
             panel->isWaiting = 0;
@@ -477,7 +500,7 @@ int CONTROLS_HandleEvent(ControlsPanel *panel, SDL_Renderer *renderer, const SDL
         place = controls_FindPlace(panel, renderer, event->button.x, event->button.y);
         panel->pressedRow = place.row;
         panel->pressedColumn = place.column;
-        return place.row != NOWHERE_ROW || panel->isWaiting;
+        return place.row != NOWHERE_ROW || CONTROLS_IsWaiting(panel);
     case SDL_EVENT_MOUSE_BUTTON_UP:
         if (event->button.button != SDL_BUTTON_LEFT)
             return 0;
@@ -489,8 +512,8 @@ int CONTROLS_HandleEvent(ControlsPanel *panel, SDL_Renderer *renderer, const SDL
             return 1;
         }
         panel->pressedRow = NOWHERE_ROW;
-        if (panel->isWaiting) {
-            panel->isWaiting = 0;
+        if (CONTROLS_IsWaiting(panel)) {
+            controls_Activate(panel, NOWHERE_ROW, 0);
             return 1;
         }
         return 0;

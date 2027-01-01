@@ -15,5 +15,7 @@ int FILES_Find(const char *directory, const char *path, char *result, size_t siz
 /* Turns a path the game uses into a real one. */
 int FILES_Resolve(const char *path, char *result, size_t size);
 
+int FILES_SaveSettings(const char *path, const char *text);
+
 /* Publish a complete temporary file, replacing a previous save if there is one. */
 int FILES_Replace(const char *from, const char *to);

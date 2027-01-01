@@ -165,6 +165,24 @@ int PLATFORM_RenameFile(const char *from, const char *to)
     return files_Rename(from, to, 0) ? 0 : -1;
 }
 
+int FILES_SaveSettings(const char *path, const char *text)
+{
+    char temporary[REAL_PATH_SIZE];
+    SDL_PathInfo info;
+    size_t size = SDL_strlen(text);
+    int length = SDL_snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+
+    if (length < 0 || (size_t)length >= sizeof(temporary))
+        return 0;
+    if (SDL_GetPathInfo(temporary, &info) && (info.type != SDL_PATHTYPE_FILE || !SDL_RemovePath(temporary)))
+        return 0;
+    if (SDL_SaveFile(temporary, text, size) && SDL_GetPathInfo(temporary, &info) && info.size == size
+        && SDL_RenamePath(temporary, path))
+        return 1;
+    SDL_RemovePath(temporary);
+    return 0;
+}
+
 int FILES_Replace(const char *from, const char *to)
 {
     return files_Rename(from, to, 1);

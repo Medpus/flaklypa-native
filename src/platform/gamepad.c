@@ -1,5 +1,6 @@
 #include "platform/gamepad.h"
 
+#include "platform/files.h"
 #include "platform/window.h"
 #include "platform/windows.h"
 
@@ -271,7 +272,7 @@ int GAMEPAD_Save(void)
         }
         SDL_strlcat(text, "\n", sizeof(text));
     }
-    return SDL_SaveFile(filePath, text, SDL_strlen(text));
+    return FILES_SaveSettings(filePath, text);
 }
 
 void GAMEPAD_Reset(void)

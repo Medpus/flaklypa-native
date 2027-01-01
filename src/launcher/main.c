@@ -250,7 +250,8 @@ static int main_Play(const Options *options, const char *user, const char *game,
     ready = STARTSCREEN_Show(WINDOW_Get(), WINDOW_GetRenderer(), game, record, files, *options->scene != 0, &fixes);
     if (fixes != before) {
         settings.fixes = fixes;
-        SETTINGS_Save(settingsPath, &settings);
+        if (!SETTINGS_Save(settingsPath, &settings))
+            main_Warn("Kunne ikke lagre spillmodusen. Velg spillmodus på nytt neste gang.");
     }
     if (ready < 0)
         return main_Fail("Kunne ikke vise startvinduet.", 1);

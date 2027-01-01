@@ -13,6 +13,7 @@ typedef struct {
     int pressedColumn;
     int showsFocus;
     int isWaiting;
+    int confirmingReset;
     char message[CONTROLS_MESSAGE_SIZE];
 } ControlsPanel;
 

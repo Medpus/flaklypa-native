@@ -2,6 +2,8 @@
 
 #include <SDL3/SDL.h>
 
+#include "platform/files.h"
+
 void SETTINGS_Load(const char *path, LauncherSettings *settings)
 {
     size_t size;
@@ -29,12 +31,7 @@ void SETTINGS_Load(const char *path, LauncherSettings *settings)
 int SETTINGS_Save(const char *path, const LauncherSettings *settings)
 {
     char text[32];
-    int length = SDL_snprintf(text, sizeof(text), "fixes=%d\n", settings->fixes != 0);
-    SDL_IOStream *stream = SDL_IOFromFile(path, "wb");
-    int ok;
 
-    if (!stream)
-        return 0;
-    ok = SDL_WriteIO(stream, text, (size_t)length) == (size_t)length;
-    return SDL_CloseIO(stream) && ok;
+    SDL_snprintf(text, sizeof(text), "fixes=%d\n", settings->fixes != 0);
+    return FILES_SaveSettings(path, text);
 }
